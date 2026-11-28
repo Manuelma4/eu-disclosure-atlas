@@ -35,6 +35,32 @@ If another PostgreSQL already listens on port 5432, publish the container elsewh
 `ATLAS_PG_PORT=55432 docker compose ...` and use `port=55432` in `ATLAS_CATALOG`. The `-p` project name keeps
 your containers apart from other checkouts that use the same compose file.
 
+#### Inspect a copy of a local catalog
+
+A DuckDB-file catalog stores the data path used at creation. Pointing
+`--lake` at a different directory selects a different default data path.
+For local inspection, keep `ATLAS_DATA_PATH` set to the catalog's recorded
+absolute path, including its trailing slash.
+
+Run the following with the Python environment active and an inactive
+synthetic lake that uses its default `data/` directory.
+
+```bash
+(
+  set -eu
+  source_lake=$(cd /path/to/inactive-synthetic-lake && pwd -P)
+  scratch=$(mktemp -d)
+  cp "$source_lake/catalog.ducklake" "$scratch/catalog.ducklake"
+  unset ATLAS_CATALOG
+  ATLAS_DATA_PATH="$source_lake/data/" \
+    python -m disclosure_atlas.cli --lake "$scratch" snapshots
+)
+```
+
+The listing reads the copied metadata catalog. The catalog still refers to the
+original data directory. This example is for inspecting snapshot IDs. For a
+lake initialized with a custom local data directory, use its recorded path.
+
 ### 2. Migrate an existing Parquet lake
 
 Lakes created before DuckLake keep silver as Parquet files under `<lake>/silver/`. Load them once:
