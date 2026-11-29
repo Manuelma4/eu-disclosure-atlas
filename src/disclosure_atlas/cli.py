@@ -187,6 +187,13 @@ def _cmd_migrate_lake(args: argparse.Namespace) -> int:
     return 0
 
 
+def _snapshot_count(value: str) -> int:
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return count
+
+
 def _cmd_snapshots(args: argparse.Namespace) -> int:
     for snap in Lake(args.lake).snapshots()[-args.last:]:
         time = snap["snapshot_time"].isoformat(timespec="seconds") if snap["snapshot_time"] else "-"
@@ -275,7 +282,8 @@ def build_parser() -> argparse.ArgumentParser:
     ).set_defaults(func=_cmd_migrate_lake)
 
     p = sub.add_parser("snapshots", help="list DuckLake snapshots (ids usable as ?as_of= in the API)")
-    p.add_argument("--last", type=int, default=20)
+    p.add_argument("--last", type=_snapshot_count, default=20, metavar="N",
+                   help="show up to N snapshots, at least 1 (default: 20)")
     p.set_defaults(func=_cmd_snapshots)
 
     p = sub.add_parser("signals", help="score recent events with the insider-signal model (needs the ml extra)")

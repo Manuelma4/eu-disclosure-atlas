@@ -41,10 +41,11 @@ Lakes created before DuckLake keep silver as Parquet files under `<lake>/silver/
 
 ```bash
 disclosure-atlas --lake lake migrate-lake      # one DuckLake commit per file; re-running skips migrated files
-disclosure-atlas --lake lake snapshots         # snapshot ids, usable as ?as_of= in the API
+disclosure-atlas --lake lake snapshots --last 5 # latest snapshot ids, usable as ?as_of= in the API
 disclosure-atlas --lake lake stats             # same gold numbers as before the migration
 ```
 
+The snapshot count defaults to 20 and must be at least 1.
 The Parquet files are left in place; delete `<lake>/silver/` once you are satisfied.
 
 ### 3. Run Dagster
