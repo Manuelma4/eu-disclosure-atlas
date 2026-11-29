@@ -1,9 +1,10 @@
 import pytest
 from conftest import fi_doc, fi_row
 
-from disclosure_atlas import connectors
+from disclosure_atlas import cli, connectors
 from disclosure_atlas.cli import main
 from disclosure_atlas.connectors.se_fi_pdmr import SwedenFIPDMR
+from disclosure_atlas.pipeline import IngestReport
 
 
 def test_registry_discovers_connectors():
@@ -29,3 +30,37 @@ def test_ingest_stats_query_export_offline(tmp_path, monkeypatch, capsys):
     assert "sell" in capsys.readouterr().out
     assert main(["--lake", lake, "export", "--out", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "insider_transactions.parquet").exists()
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("--every", "0"), ("--every", "-1"), ("--lookback", "-1"), ("--lookback", "1000000000")],
+)
+def test_watch_rejects_invalid_limits_before_selecting_source(tmp_path, monkeypatch, capsys, option, value):
+    def unexpected_source(*args):
+        pytest.fail("Invalid watch limit reached the connector registry")
+
+    monkeypatch.setattr(cli.connectors, "get", unexpected_source)
+    workspace = tmp_path / "lake"
+    assert main(["--lake", str(workspace), "watch", "se_fi_pdmr", option, value]) == 2
+    assert option in capsys.readouterr().err
+    assert not workspace.exists()
+
+
+def test_watch_once_accepts_today_and_does_not_sleep(tmp_path, monkeypatch, capsys):
+    ranges = []
+
+    def record_ingest(connector, lake, start, end):
+        ranges.append((start, end))
+        return IngestReport(source=connector.name, start=start, end=end)
+
+    def unexpected_sleep(*args):
+        pytest.fail("watch --once attempted to sleep")
+
+    monkeypatch.delenv("ATLAS_KAFKA_BOOTSTRAP", raising=False)
+    monkeypatch.setattr(cli, "ingest", record_ingest)
+    monkeypatch.setattr(cli.time, "sleep", unexpected_sleep)
+    assert main(["--lake", str(tmp_path / "lake"), "watch", "se_fi_pdmr",
+                 "--lookback", "0", "--every", "0", "--once"]) == 0
+    assert len(ranges) == 1 and ranges[0][0] == ranges[0][1]
+    assert "0 documents" in capsys.readouterr().out

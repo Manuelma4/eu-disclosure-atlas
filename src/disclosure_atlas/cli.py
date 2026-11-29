@@ -48,6 +48,14 @@ def _cmd_watch(args: argparse.Namespace) -> int:
     With ATLAS_KAFKA_BOOTSTRAP set, each run is followed by the change-feed publisher (new gold rows to
     atlas.filings.v1, the run to atlas.snapshots.v1), starting after the newest row already in the lake.
     """
+    if not args.once and args.every < 1:
+        print("--every must be at least 1 second for repeated polling", file=sys.stderr)
+        return 2
+    max_lookback = date.today().toordinal() - 1
+    if not 0 <= args.lookback <= max_lookback:
+        print(f"--lookback must be between 0 and {max_lookback} for today's date", file=sys.stderr)
+        return 2
+
     from .events.publisher import from_env
 
     connector = connectors.get(args.source)()
@@ -223,8 +231,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("watch", help="ingest a trailing window repeatedly (near real time)")
     p.add_argument("source")
-    p.add_argument("--every", type=int, default=300, help="seconds between runs (default: 300)")
-    p.add_argument("--lookback", type=int, default=2, help="days re-fetched each run (default: 2)")
+    p.add_argument("--every", type=int, default=300, help="positive seconds between repeated runs (default: 300)")
+    p.add_argument("--lookback", type=int, default=2, help="days before today to include (default: 2, 0 for today only)")
     p.add_argument("--once", action="store_true", help="run once and exit")
     p.set_defaults(func=_cmd_watch)
 

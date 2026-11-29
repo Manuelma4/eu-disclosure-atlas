@@ -108,6 +108,10 @@ cd web && npm install && npm run dev                      # http://localhost:300
 cd web && npx playwright test                             # end-to-end tests against a fixture API
 ```
 
+For `watch`, `--lookback` sets how many days before today to include; zero
+selects today only. Repeated polling requires a positive `--every` interval.
+With `--once`, the command runs once and returns without sleeping.
+
 Run the event-driven platform locally (Kafka, PostgreSQL, Keycloak, the Go realtime-gateway and alerts):
 
 ```bash
