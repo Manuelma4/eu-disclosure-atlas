@@ -35,7 +35,13 @@ def _cmd_sources(_: argparse.Namespace) -> int:
 
 def _cmd_ingest(args: argparse.Namespace) -> int:
     end = args.end or date.today()
+    if args.start is None and not 1 <= args.days <= end.toordinal():
+        print(f"--days must be between 1 and {end.toordinal()} for this end date", file=sys.stderr)
+        return 2
     start = args.start or end - timedelta(days=args.days - 1)
+    if start > end:
+        print("The start date must be on or before the end date", file=sys.stderr)
+        return 2
     connector = connectors.get(args.source)()
     report = ingest(connector, Lake(args.lake), start, end)
     print(report.summary())

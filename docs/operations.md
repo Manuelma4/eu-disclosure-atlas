@@ -86,7 +86,9 @@ connector also keeps its own politeness rules (one request per second per host),
 source is slow by design.
 
 The pipeline-free path still works: `disclosure-atlas ingest se_fi_pdmr --start 2026-04-20` writes the same
-bronze and silver (one commit per document).
+bronze and silver (one commit per document). The publication date limits are inclusive and the start
+date must be on or before the end date. Without `--start`, `--days` defaults to 7 and must be
+positive and fit in the calendar through the selected end date.
 
 ### 5. Check freshness and data quality
 
