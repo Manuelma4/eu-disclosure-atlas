@@ -231,10 +231,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "publish", help="with --out: write an open-data release (docs/open-data.md); without: gold rows to Kafka"
     )
-    p.add_argument("--out", help="release folder: Parquet, DuckDB, datapackage.json, quality report, SHA256SUMS")
-    p.add_argument("--as-of", type=int, help="DuckLake snapshot to release (default: the current one)")
-    p.add_argument("--backfill", action="store_true",
-                   help="Kafka: without a checkpoint, publish all history instead of starting at the newest row")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--out", help="release folder: Parquet, DuckDB, datapackage.json, quality report, SHA256SUMS")
+    mode.add_argument("--backfill", action="store_true",
+                      help="Kafka: without a checkpoint, publish all history instead of starting at the newest row")
+    p.add_argument("--as-of", type=int, help="snapshot to release with --out (default: the current one)")
     p.set_defaults(func=_cmd_publish)
 
     p = sub.add_parser("reference", help="refresh reference data (ECB FX, GLEIF LEI, ESMA FIRDS, OpenFIGI)")
@@ -286,7 +287,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "publish" and args.as_of is not None and not args.out:
+        parser.error("publish --as-of requires --out")
     return args.func(args)
 
 

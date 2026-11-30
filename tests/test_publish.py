@@ -155,6 +155,24 @@ def test_empty_lake_release(tmp_path):
     assert json.loads((tmp_path / "release" / "badge.json").read_text())["color"] == "brightgreen"
 
 
+@pytest.mark.parametrize(("options", "diagnostic"), [
+    (["--as-of", "0"], "--as-of requires --out"),
+    (["--out", "release", "--backfill"], "--backfill"),
+])
+def test_cli_rejects_mixed_publish_options(options, diagnostic, monkeypatch, tmp_path, capsys):
+    def unexpected_lake(*args):
+        pytest.fail("Invalid publish options opened the lake")
+
+    monkeypatch.setattr("disclosure_atlas.cli.Lake", unexpected_lake)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        main(["publish", *options])
+
+    assert error.value.code == 2
+    assert diagnostic in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_cli_publish_out(lake, tmp_path, capsys):
     lake.close()
     assert main(["--lake", str(lake.root), "publish", "--out", str(tmp_path / "release")]) == 0
