@@ -1,3 +1,6 @@
+import sys
+from types import SimpleNamespace
+
 import pytest
 from conftest import fi_doc, fi_row
 
@@ -29,3 +32,26 @@ def test_ingest_stats_query_export_offline(tmp_path, monkeypatch, capsys):
     assert "sell" in capsys.readouterr().out
     assert main(["--lake", lake, "export", "--out", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "insider_transactions.parquet").exists()
+
+
+def test_signal_scoring_rejects_a_negative_window(tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "disclosure_atlas.ml.scoring", None)
+    root = tmp_path / "lake"
+    assert main(["--lake", str(root), "signals", "score", "--days", "-1"]) == 2
+    assert "--days must be zero or greater" in capsys.readouterr().err
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("days", [0, 7])
+def test_signal_scoring_passes_nonnegative_windows(tmp_path, monkeypatch, days, capsys):
+    windows = []
+
+    def score(lake, *, days):
+        windows.append(days)
+        return {"status": "ok", "rows": 0, "model": {"name": "fixture", "version": "1"},
+                "snapshot": 1, "drift": {"status": "not measured"}}
+
+    monkeypatch.setitem(sys.modules, "disclosure_atlas.ml.scoring", SimpleNamespace(score=score))
+    assert main(["--lake", str(tmp_path / "lake"), "signals", "score", "--days", str(days)]) == 0
+    assert windows == [days]
+    assert "scored 0 events" in capsys.readouterr().out

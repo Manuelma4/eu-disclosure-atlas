@@ -196,6 +196,9 @@ def _cmd_snapshots(args: argparse.Namespace) -> int:
 
 def _cmd_signals(args: argparse.Namespace) -> int:
     """Score recent events with the champion insider-signal model (needs the ml extra; see research/signals)."""
+    if args.days < 0:
+        print("signals score: --days must be zero or greater", file=sys.stderr)
+        return 2
     from .ml.scoring import score
 
     meta = score(Lake(args.lake), days=args.days)
@@ -280,7 +283,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("signals", help="score recent events with the insider-signal model (needs the ml extra)")
     p.add_argument("action", choices=["score"])
-    p.add_argument("--days", type=int, default=365, help="publication window scored (default: 365)")
+    p.add_argument("--days", type=int, default=365, help="nonnegative publication lookback in days (default: 365)")
     p.set_defaults(func=_cmd_signals)
     return parser
 
