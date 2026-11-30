@@ -161,6 +161,13 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _display_row_limit(value: str) -> int:
+    limit = int(value)
+    if limit < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return limit
+
+
 def _cmd_query(args: argparse.Namespace) -> int:
     Lake(args.lake).connect().sql(args.sql).show(max_rows=args.max_rows, max_width=10_000)
     return 0
@@ -261,7 +268,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("query", help="run SQL against the gold views")
     p.add_argument("sql")
-    p.add_argument("--max-rows", type=int, default=40)
+    p.add_argument("--max-rows", type=_display_row_limit, default=40,
+                   help="nonnegative DuckDB display row limit (default: 40)")
     p.set_defaults(func=_cmd_query)
 
     sub.add_parser("stats", help="record counts per source and year").set_defaults(func=_cmd_stats)
