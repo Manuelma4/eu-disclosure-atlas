@@ -52,3 +52,22 @@ lists what it received on `GET /deliveries`.
 # unit tests; the PostgreSQL tests run when ATLAS_TEST_DATABASE_URL points to a server (admin connection)
 docker run --rm -v "$PWD":/src -w /src/services/alerts golang:1.27 go test -race ./...
 ```
+
+### Measure in-memory alert evaluation
+
+From `services/alerts`, run the fixture check and three short serial samples:
+
+```sh
+GOMAXPROCS=1 go test ./internal/rules \
+  -run '^Test(Match|AlertEvaluationFixture)$' \
+  -bench '^BenchmarkAlertEvaluation$' -benchmem -benchtime=100ms -count=3
+```
+
+Each operation uses four synthetic filings with the fields read by the matcher
+and the decoder's required ID and timestamp. The match and combined stages
+check 240 already selected candidates and expect 128 matches. The combined
+stage decodes each filing once before evaluating its candidates. The match
+stage uses predecoded filings for comparison. Fixture construction and
+per-rule reference checks run before timing. Read `ns/op`, `B/op` and
+`allocs/op` per four-filing batch. PostgreSQL selection, Kafka, notification
+formatting and delivery are outside this benchmark.
