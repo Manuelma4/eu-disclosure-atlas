@@ -185,3 +185,37 @@ def test_field_descriptions_cover_both_datasets():
     descriptions = field_descriptions()
     assert descriptions["insider_transactions"]["nature_raw"]
     assert descriptions["net_short_positions"]["source"] == descriptions["insider_transactions"]["source"]
+
+
+@pytest.mark.parametrize("kind", ["file", "directory", "dangling symlink"])
+def test_release_script_rejects_an_occupied_staging_path(tmp_path, kind):
+    out = tmp_path / "release"
+    target = tmp_path / "missing-target"
+    if kind == "file":
+        out.write_bytes(b"existing output")
+    elif kind == "directory":
+        out.mkdir()
+    else:
+        out.symlink_to(target, target_is_directory=True)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for command in ("gh", "disclosure-atlas"):
+        executable = bin_dir / command
+        executable.write_text("#!/bin/sh\ntouch external-call\nexit 99\n")
+        executable.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "release-data.sh"), "--out", str(out), "--dry-run"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 2, result.stderr
+    assert "already exists; pass a new --out folder" in result.stderr
+    assert not (tmp_path / "external-call").exists()
+    assert not target.exists()
+    if kind == "file":
+        assert out.read_bytes() == b"existing output"
+    elif kind == "directory":
+        assert not list(out.iterdir())
+    else:
+        assert out.readlink() == target

@@ -34,7 +34,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 OUT="${OUT:-dist/open-data/$(date -u +%Y%m%dT%H%M%SZ)}"
-if [[ -e "$OUT" ]]; then
+if [[ -e "$OUT" || -L "$OUT" ]]; then
   echo "$OUT already exists; pass a new --out folder" >&2
   exit 2
 fi
