@@ -158,3 +158,17 @@ def test_watch_once_publishes_after_ingest(tmp_path, monkeypatch, capsys):
     assert main(["--lake", str(tmp_path / "lake"), "watch", "se_fi_pdmr", "--once"]) == 0
     assert len(bus.on(FILING_PUBLISHED.topic)) == 2  # empty lake at start: everything ingested is new
     assert "published 2 filings" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["directory", "invalid-utf8"])
+def test_contract_check_reports_an_unusable_schema(tmp_path, capsys, kind):
+    assert main(["contracts", "--out", str(tmp_path)]) == 0
+    capsys.readouterr()
+    path = tmp_path / f"{FILING_PUBLISHED.name}.json"
+    path.unlink()
+    if kind == "directory":
+        path.mkdir()
+    else:
+        path.write_bytes(b"\xff")
+    assert main(["contracts", "--out", str(tmp_path), "--check"]) == 1
+    assert FILING_PUBLISHED.name in capsys.readouterr().err

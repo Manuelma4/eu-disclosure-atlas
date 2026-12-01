@@ -94,12 +94,16 @@ def write_contracts(out_dir: Path | str) -> list[Path]:
 def stale_contracts(out_dir: Path | str) -> list[str]:
     """Contract files that are missing or differ from the code (empty when up to date)."""
     out = Path(out_dir)
-    return [
-        event.name
-        for event in EVENT_TYPES
-        if not (out / f"{event.name}.json").exists()
-        or (out / f"{event.name}.json").read_text(encoding="utf-8") != render(event)
-    ]
+    stale = []
+    for event in EVENT_TYPES:
+        path = out / f"{event.name}.json"
+        try:
+            current = path.read_text(encoding="utf-8") if path.is_file() else None
+        except (FileNotFoundError, IsADirectoryError, UnicodeDecodeError):
+            current = None
+        if current != render(event):
+            stale.append(event.name)
+    return stale
 
 
 def headers(event: EventType, event_id: str, time: datetime, subject: str | None = None) -> list[tuple[str, bytes]]:
