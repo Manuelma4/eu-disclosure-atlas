@@ -185,3 +185,22 @@ def test_field_descriptions_cover_both_datasets():
     descriptions = field_descriptions()
     assert descriptions["insider_transactions"]["nature_raw"]
     assert descriptions["net_short_positions"]["source"] == descriptions["insider_transactions"]["source"]
+
+
+def test_release_labels_the_snapshot_even_when_ingest_advances_during_connect(lake, tmp_path, monkeypatch):
+    snapshot = lake.current_snapshot()
+    connect = lake.connect
+
+    def connect_and_advance(*, as_of=None):
+        cursor = connect(as_of=as_of)
+        lake.write_silver(Dataset.NET_SHORT_POSITIONS, "se_fi_shorts", [short("after-pin")])
+        return cursor
+
+    monkeypatch.setattr(lake, "connect", connect_and_advance)
+    out = tmp_path / "release"
+    release = publish(lake, out, now=NOW)
+    assert lake.current_snapshot() > snapshot
+    assert release.snapshot_id == snapshot
+    assert release.rows["net_short_positions"] == 3
+    assert pq.read_table(out / "net_short_positions.parquet").num_rows == 3
+    assert json.loads((out / "quality.json").read_text())["snapshot_id"] == snapshot

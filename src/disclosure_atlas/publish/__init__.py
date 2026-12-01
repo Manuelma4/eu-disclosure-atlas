@@ -243,9 +243,9 @@ def publish(lake: Lake, out_dir: Path | str, *, as_of: int | None = None, now: d
     """Write an open-data release of the gold tables as of one snapshot (default: the current one)."""
     out = Path(out_dir)
     created = (now or datetime.now(UTC)).astimezone(UTC)
-    con = lake.connect(as_of=as_of)
+    snapshot_id = int(as_of) if as_of is not None else lake.current_snapshot()
+    con = lake.connect(as_of=snapshot_id)
     try:
-        snapshot_id = int(as_of) if as_of is not None else lake.current_snapshot()
         snapshot_time = next((s["snapshot_time"] for s in lake.snapshots(since=snapshot_id - 1)
                               if s["snapshot_id"] == snapshot_id), None)
         version = f"{created:%Y.%m.%d}-s{snapshot_id}"
