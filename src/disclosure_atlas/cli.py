@@ -207,6 +207,14 @@ def _cmd_signals(args: argparse.Namespace) -> int:
     return 0
 
 
+def _known_source(name: str) -> str:
+    try:
+        connectors.get(name)
+    except KeyError as error:
+        raise argparse.ArgumentTypeError(error.args[0]) from error
+    return name
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="disclosure-atlas", description=__doc__)
     parser.add_argument("--lake", default="lake", help="lake root folder (default: ./lake)")
@@ -215,14 +223,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("sources", help="list registered connectors").set_defaults(func=_cmd_sources)
 
     p = sub.add_parser("ingest", help="fetch and parse one source into the lake")
-    p.add_argument("source")
+    p.add_argument("source", type=_known_source)
     p.add_argument("--start", type=date.fromisoformat, help="first publication date (YYYY-MM-DD)")
     p.add_argument("--end", type=date.fromisoformat, help="last publication date (default: today)")
     p.add_argument("--days", type=int, default=7, help="window when --start is omitted (default: 7)")
     p.set_defaults(func=_cmd_ingest)
 
     p = sub.add_parser("watch", help="ingest a trailing window repeatedly (near real time)")
-    p.add_argument("source")
+    p.add_argument("source", type=_known_source)
     p.add_argument("--every", type=int, default=300, help="seconds between runs (default: 300)")
     p.add_argument("--lookback", type=int, default=2, help="days re-fetched each run (default: 2)")
     p.add_argument("--once", action="store_true", help="run once and exit")

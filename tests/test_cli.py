@@ -29,3 +29,14 @@ def test_ingest_stats_query_export_offline(tmp_path, monkeypatch, capsys):
     assert "sell" in capsys.readouterr().out
     assert main(["--lake", lake, "export", "--out", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "insider_transactions.parquet").exists()
+
+
+@pytest.mark.parametrize("command", ["ingest", "watch"])
+def test_unknown_source_is_a_cli_usage_error(command, capsys, tmp_path):
+    root = tmp_path / "lake"
+    with pytest.raises(SystemExit) as error:
+        main(["--lake", str(root), command, "fake-connector"])
+    assert error.value.code == 2
+    diagnostic = capsys.readouterr().err
+    assert "fake-connector" in diagnostic and "se_fi_pdmr" in diagnostic
+    assert not root.exists()
