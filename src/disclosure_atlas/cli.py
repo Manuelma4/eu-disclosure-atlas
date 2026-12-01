@@ -110,8 +110,17 @@ def _cmd_contracts(args: argparse.Namespace) -> int:
 
 
 def _cmd_reference(args: argparse.Namespace) -> int:
+    ids = [i.strip().upper() for i in args.ids.split(",") if i.strip()] if args.ids is not None else None
+    if args.ids is not None and (args.name == "fx" or not ids):
+        print("reference: --ids requires identifiers and a lei, firds or figi refresh", file=sys.stderr)
+        return 2
+    if args.all and (args.name != "firds" or ids is not None):
+        print("reference: --all applies only to firds without --ids", file=sys.stderr)
+        return 2
+    if args.refresh and args.name not in ("lei", "figi"):
+        print("reference: --refresh applies only to lei and figi", file=sys.stderr)
+        return 2
     lake = Lake(args.lake)
-    ids = [i.strip().upper() for i in args.ids.split(",") if i.strip()] if args.ids else None
     if args.name == "fx":
         from .reference.fx import refresh_ecb_rates
 

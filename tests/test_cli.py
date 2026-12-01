@@ -29,3 +29,20 @@ def test_ingest_stats_query_export_offline(tmp_path, monkeypatch, capsys):
     assert "sell" in capsys.readouterr().out
     assert main(["--lake", lake, "export", "--out", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "insider_transactions.parquet").exists()
+
+
+@pytest.mark.parametrize("args", [
+    ["fx", "--ids", "TEST"],
+    ["fx", "--refresh"],
+    ["lei", "--all"],
+    ["firds", "--refresh"],
+    ["firds", "--all", "--ids", "TEST"],
+    ["figi", "--ids", " , "],
+])
+def test_reference_rejects_ignored_options_before_opening_the_lake(args, capsys, monkeypatch):
+    def unexpected_lake(*args):
+        pytest.fail("reference command opened the lake with ignored options")
+
+    monkeypatch.setattr("disclosure_atlas.cli.Lake", unexpected_lake)
+    assert main(["reference", *args]) == 2
+    assert "reference:" in capsys.readouterr().err
