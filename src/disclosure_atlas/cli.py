@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import time
 from datetime import date, timedelta
@@ -182,8 +181,10 @@ def _cmd_migrate_lake(args: argparse.Namespace) -> int:
     loaded = lake.migrate()
     for dataset, rows in loaded.items():
         print(f"{dataset}: {rows} rows loaded from {lake.silver / dataset}")
-    catalog = re.sub(r"password=\S+", "password=***", lake.catalog)
-    print(f"DuckLake catalog {catalog}, data in {lake.data_path}, snapshot {lake.version()}")
+    scheme, separator, _ = lake.catalog.partition(":")
+    catalog_types = {"postgres:": "PostgreSQL", "sqlite:": "SQLite", "md:": "MotherDuck"}
+    backend = catalog_types.get(scheme + separator, "DuckDB file")
+    print(f"DuckLake catalog backend {backend}, snapshot {lake.version()}")
     return 0
 
 

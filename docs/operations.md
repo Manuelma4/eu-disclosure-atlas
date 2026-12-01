@@ -45,6 +45,8 @@ disclosure-atlas --lake lake snapshots         # snapshot ids, usable as ?as_of=
 disclosure-atlas --lake lake stats             # same gold numbers as before the migration
 ```
 
+The migration prints loaded row counts, the catalog backend and the snapshot ID.
+It omits connection options and the configured storage location.
 The Parquet files are left in place; delete `<lake>/silver/` once you are satisfied.
 
 ### 3. Run Dagster

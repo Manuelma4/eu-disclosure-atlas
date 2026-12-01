@@ -1,3 +1,6 @@
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 from conftest import fi_doc, fi_row
 
@@ -29,3 +32,20 @@ def test_ingest_stats_query_export_offline(tmp_path, monkeypatch, capsys):
     assert "sell" in capsys.readouterr().out
     assert main(["--lake", lake, "export", "--out", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "insider_transactions.parquet").exists()
+
+
+@pytest.mark.parametrize(("catalog", "backend"), [
+    ("postgres:synthetic-catalog", "PostgreSQL"),
+    ("sqlite:synthetic-catalog", "SQLite"),
+    ("md:synthetic-catalog", "MotherDuck"),
+    ("synthetic-catalog.ducklake", "DuckDB file"),
+])
+def test_migration_reports_backend_and_snapshot_without_storage_configuration(catalog, backend, capsys, monkeypatch):
+    lake = SimpleNamespace(catalog=catalog, data_path="synthetic-location", silver=Path("silver"),
+                           migrate=lambda: {"filings": 2}, version=lambda: 17)
+    monkeypatch.setattr("disclosure_atlas.cli.Lake", lambda _: lake)
+    assert main(["migrate-lake"]) == 0
+    captured = capsys.readouterr().out
+    assert "filings: 2 rows loaded" in captured
+    assert f"DuckLake catalog backend {backend}, snapshot 17" in captured
+    assert catalog not in captured and "synthetic-location" not in captured
