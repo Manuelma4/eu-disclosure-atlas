@@ -176,6 +176,30 @@ def test_release_script_dry_run(lake, tmp_path):
     assert "## Data-quality report" in notes and "/insider_transactions.parquet'" in notes
 
 
+@pytest.mark.parametrize("arguments, option", [
+    (["--out", "--dry-run"], "--out"),
+    (["--lake", "--help"], "--lake"),
+    (["--as-of"], "--as-of"),
+    (["--out", ""], "--out"),
+])
+def test_release_script_rejects_missing_option_values(tmp_path, arguments, option):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for command in ("gh", "disclosure-atlas"):
+        executable = bin_dir / command
+        executable.write_text("#!/bin/sh\nprintf '%s\\n' \"$0\" >> external-calls\nexit 99\n")
+        executable.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "release-data.sh"), *arguments],
+        cwd=tmp_path, env=env, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 2, result.stderr
+    assert f"{option}: expected a value" in result.stderr
+    assert not (tmp_path / "external-calls").exists()
+    assert not (tmp_path / "dist").exists()
+
+
 def test_every_documented_source_has_terms():
     for source in SOURCE_TERMS:
         assert terms_note(source), f"docs/sources/{source}.md has no Terms row"
