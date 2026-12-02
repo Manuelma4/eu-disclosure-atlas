@@ -408,8 +408,10 @@ class Lake:
         try:
             for dataset in Dataset:
                 target = _quote(str(out / f"{dataset.value}.parquet"))
-                con.execute(f"COPY (SELECT * FROM {dataset.value}) TO {target} (FORMAT parquet, COMPRESSION zstd)")
-                counts[dataset.value] = con.execute(f"SELECT count(*) FROM {dataset.value}").fetchone()[0]
+                written = con.execute(
+                    f"COPY (SELECT * FROM {dataset.value}) TO {target} (FORMAT parquet, COMPRESSION zstd)"
+                ).fetchone()
+                counts[dataset.value] = written[0]
         finally:
             con.close()
         return counts
