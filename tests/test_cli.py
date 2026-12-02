@@ -29,3 +29,27 @@ def test_ingest_stats_query_export_offline(tmp_path, monkeypatch, capsys):
     assert "sell" in capsys.readouterr().out
     assert main(["--lake", lake, "export", "--out", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "insider_transactions.parquet").exists()
+
+
+@pytest.mark.parametrize("arguments", [["query", "SELECT 1"], ["stats"]])
+@pytest.mark.parametrize("display_fails", [False, True])
+def test_query_and_stats_close_their_cursor(monkeypatch, arguments, display_fails):
+    from unittest.mock import Mock
+
+    from disclosure_atlas import cli
+
+    cursor = Mock()
+    display = cursor.sql.return_value.show
+    if display_fails:
+        display.side_effect = ValueError("display failed")
+    lake = Mock()
+    lake.connect.return_value = cursor
+    monkeypatch.setattr(cli, "Lake", lambda _path: lake)
+
+    if display_fails:
+        with pytest.raises(ValueError, match="display failed"):
+            main(arguments)
+    else:
+        assert main(arguments) == 0
+    display.assert_called_once()
+    cursor.close.assert_called_once_with()

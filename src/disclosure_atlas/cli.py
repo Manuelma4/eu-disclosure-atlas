@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import time
+from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -162,12 +163,14 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def _cmd_query(args: argparse.Namespace) -> int:
-    Lake(args.lake).connect().sql(args.sql).show(max_rows=args.max_rows, max_width=10_000)
+    with closing(Lake(args.lake).connect()) as cursor:
+        cursor.sql(args.sql).show(max_rows=args.max_rows, max_width=10_000)
     return 0
 
 
 def _cmd_stats(args: argparse.Namespace) -> int:
-    Lake(args.lake).connect().sql(STATS_SQL).show(max_rows=1_000)
+    with closing(Lake(args.lake).connect()) as cursor:
+        cursor.sql(STATS_SQL).show(max_rows=1_000)
     return 0
 
 
