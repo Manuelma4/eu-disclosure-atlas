@@ -396,7 +396,11 @@ class Lake:
             raise UnknownSnapshot(f"snapshot {as_of} does not exist (current: {current})")
         schema = engine.views(snapshot, self.fx_path)
         cur = engine.con.cursor()
-        cur.execute(f"SET search_path = 'memory.{schema}'")
+        try:
+            cur.execute(f"SET search_path = 'memory.{schema}'")
+        except BaseException:
+            cur.close()
+            raise
         return cur
 
     def export(self, out_dir: Path | str) -> dict[str, int]:

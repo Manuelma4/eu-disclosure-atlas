@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import Mock
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -120,3 +121,25 @@ def test_relative_and_absolute_roots_open_the_same_catalog(tmp_path, monkeypatch
     absolute = Lake(tmp_path / "lake")
     assert absolute.root == relative.root
     assert absolute.connect().execute("SELECT count(*) FROM insider_transactions").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("setup_fails", [False, True])
+def test_connect_only_hands_off_successfully_configured_cursors(tmp_path, monkeypatch, setup_fails):
+    cursor = Mock()
+    engine = Mock(first_snapshot=1)
+    engine.views.return_value = "pinned_test_view"
+    engine.con.cursor.return_value = cursor
+    monkeypatch.setattr(Lake, "_engine", property(lambda _lake: engine))
+    monkeypatch.setattr(Lake, "current_snapshot", lambda _lake: 4)
+
+    lake = Lake(tmp_path)
+    if setup_fails:
+        cursor.execute.side_effect = RuntimeError("search path unavailable")
+        with pytest.raises(RuntimeError, match="search path unavailable"):
+            lake.connect(as_of=2)
+        cursor.close.assert_called_once_with()
+    else:
+        assert lake.connect(as_of=2) is cursor
+        cursor.close.assert_not_called()
+    cursor.execute.assert_called_once_with("SET search_path = 'memory.pinned_test_view'")
+    engine.views.assert_called_once_with(2, lake.fx_path)
