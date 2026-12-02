@@ -185,3 +185,15 @@ def test_field_descriptions_cover_both_datasets():
     descriptions = field_descriptions()
     assert descriptions["insider_transactions"]["nature_raw"]
     assert descriptions["net_short_positions"]["source"] == descriptions["insider_transactions"]["source"]
+
+
+def test_cli_publish_reports_an_unknown_snapshot_without_writing(lake, tmp_path, capsys):
+    out = tmp_path / "release"
+    try:
+        assert main(["--lake", str(lake.root), "publish", "--out", str(out), "--as-of", "999999"]) == 2
+    finally:
+        lake.close()
+    captured = capsys.readouterr()
+    assert "snapshot 999999 does not exist" in captured.err
+    assert captured.out == ""
+    assert not out.exists()

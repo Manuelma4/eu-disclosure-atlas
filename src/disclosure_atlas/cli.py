@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import connectors
-from .lake import Lake
+from .lake import Lake, UnknownSnapshot
 from .pipeline import ingest
 
 STATS_SQL = """
@@ -84,6 +84,9 @@ def _publish_release(args: argparse.Namespace) -> int:
 
     try:
         release = publish(Lake(args.lake), args.out, as_of=args.as_of)
+    except UnknownSnapshot as error:
+        print(f"publish: {error}", file=sys.stderr)
+        return 2
     except PrivacyCheckFailed as error:
         print(error, file=sys.stderr)
         return 1
