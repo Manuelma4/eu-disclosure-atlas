@@ -172,6 +172,11 @@ def _cmd_stats(args: argparse.Namespace) -> int:
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
+    output = Path(args.out)
+    for path in (output, *output.parents):
+        if (path.exists() or path.is_symlink()) and not path.is_dir():
+            print(f"export: output path requires a directory: {path}", file=sys.stderr)
+            return 2
     for dataset, rows in Lake(args.lake).export(args.out).items():
         print(f"{dataset}: {rows} rows -> {args.out}/{dataset}.parquet")
     return 0
