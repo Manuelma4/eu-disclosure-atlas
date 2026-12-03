@@ -42,3 +42,32 @@ def test_gold_amount_eur_uses_latest_rate_on_or_before_trade(tmp_path):
     assert amounts[100.0] == pytest.approx(100.0)
     eur = lake.connect().execute("SELECT amount_eur FROM insider_transactions WHERE currency = 'EUR'").fetchone()[0]
     assert eur == pytest.approx(100.0)
+
+
+@pytest.mark.parametrize("csv_text", [
+    "",
+    "Date,USD,\n2026-10-02,N/A,\n",
+    "Date,USD,\n2026-10-02,0,\n",
+    "Date,USD,\n2026-10-02,-1,\n",
+    "Date,USD,\n2026-10-02,NaN,\n",
+    "Date,USD,USD,\n2026-10-02,1.1,1.2,\n",
+    "Date,USD,\n2026-10-02,1.1,\n2026-10-02,1.2,\n",
+])
+def test_refresh_preserves_cached_rates_for_invalid_input(tmp_path, csv_text):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from zipfile import ZipFile
+
+    from disclosure_atlas.reference.fx import refresh_ecb_rates
+
+    data = BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr("rates.csv", csv_text)
+    response = SimpleNamespace(content=data.getvalue())
+    cache = tmp_path / "ecb_fx.parquet"
+    cache.write_bytes(b"previous artifact")
+
+    with pytest.raises(ValueError, match="ECB rate"):
+        refresh_ecb_rates(SimpleNamespace(fx_path=cache), http=SimpleNamespace(get=lambda url: response))
+
+    assert cache.read_bytes() == b"previous artifact"

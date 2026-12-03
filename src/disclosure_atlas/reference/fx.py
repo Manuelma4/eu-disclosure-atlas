@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import zipfile
 from datetime import date
 
@@ -21,17 +22,33 @@ SCHEMA = pa.schema([("date", pa.date32()), ("currency", pa.string()), ("rate", p
 
 
 def parse_ecb_csv(text: str) -> list[dict[str, object]]:
-    rows = list(csv.reader(io.StringIO(text)))
-    currencies = [c.strip() for c in rows[0][1:]]
+    rows = csv.reader(io.StringIO(text))
+    header = next(rows, [])
+    if not header or header[0].strip() != "Date":
+        raise ValueError("ECB rate history is missing its date header")
+    currencies = [value.strip() for value in header[1:]]
+    active_currencies = [currency for currency in currencies if currency]
+    if len(set(active_currencies)) != len(active_currencies):
+        raise ValueError("ECB rate history contains duplicate currencies")
+
     records: list[dict[str, object]] = []
-    for row in rows[1:]:
+    dates: set[date] = set()
+    for row in rows:
         if not row or not row[0].strip():
             continue
         day = date.fromisoformat(row[0].strip())
+        if day in dates:
+            raise ValueError(f"ECB rate history contains duplicate date {day}")
+        dates.add(day)
         for currency, value in zip(currencies, row[1:], strict=False):
             value = value.strip()
             if currency and value and value != "N/A":
-                records.append({"date": day, "currency": currency, "rate": float(value)})
+                rate = float(value)
+                if not math.isfinite(rate) or rate <= 0:
+                    raise ValueError(f"ECB rate for {currency} on {day} must be finite and positive")
+                records.append({"date": day, "currency": currency, "rate": rate})
+    if not records:
+        raise ValueError("ECB rate history contains no usable rates")
     return records
 
 
