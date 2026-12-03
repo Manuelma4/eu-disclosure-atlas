@@ -65,8 +65,10 @@ def primary_index(isin: str, listings: list[dict[str, Any]]) -> int | None:
 
 def parse_mapping(isins: list[str], payload: list[dict[str, Any]], fetched_at: datetime) -> list[dict[str, Any]]:
     """Rows for one mapping response (aligned with the request's jobs). Errored jobs are left out (retried later)."""
+    if len(payload) != len(isins):
+        raise ValueError(f"OpenFIGI response count {len(payload)} does not match {len(isins)} requested jobs")
     records: list[dict[str, Any]] = []
-    for isin, result in zip(isins, payload, strict=False):
+    for isin, result in zip(isins, payload, strict=True):
         listings = result.get("data")
         if listings is None:
             if "warning" in result:  # "No identifier found.": cache the miss

@@ -330,3 +330,22 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_figi_refresh_rejects_batch_length_mismatch_before_touching_cache(lake, delta):
+    baseline = FakeHttp()
+    assert openfigi.refresh_figi(lake, http=baseline) == (3, 5)
+    cache = lake.reference_path("openfigi_listings")
+    original = cache.read_bytes()
+
+    class UnexpectedResponse(FakeHttp):
+        def post_json(self, url, payload, headers=None):
+            rows = super().post_json(url, payload, headers).json()
+            return Response(rows[:-1] if delta < 0 else [*rows, {"warning": "extra result"}])
+
+    with pytest.raises(ValueError, match="OpenFIGI response count"):
+        openfigi.refresh_figi(lake, refresh=True, http=UnexpectedResponse())
+
+    assert cache.read_bytes() == original
