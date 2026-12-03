@@ -330,3 +330,16 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+
+def test_lei_refresh_matches_cached_identifiers_regardless_of_case(lake):
+    http = FakeHttp()
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI], http=http) == (1, 1)
+    before = len(http.calls)
+
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI.lower(), EXAMPLE_LEI], http=http) == (0, 1)
+    assert len(http.calls) == before
+
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI.lower()], refresh=True, http=http) == (1, 1)
+    assert len(http.calls) == before + 1

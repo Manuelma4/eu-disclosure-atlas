@@ -59,7 +59,8 @@ def refresh_lei(
 ) -> tuple[int, int]:
     """Look up the lake's issuer LEIs (or ``leis``); only uncached ones unless ``refresh``. Returns (fetched, total)."""
     path = lake.reference_path("gleif_lei")
-    wanted = set(leis) if leis is not None else lake_identifiers(lake, LEI_SQL)
+    identifiers = leis if leis is not None else lake_identifiers(lake, LEI_SQL)
+    wanted = {lei.upper() for lei in identifiers}
     if not refresh:
         wanted -= cached_keys(path, GLEIF_SCHEMA, "lei")
     records = fetch_lei_records(wanted, http or PoliteClient()) if wanted else []
