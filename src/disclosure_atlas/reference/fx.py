@@ -39,7 +39,11 @@ def refresh_ecb_rates(lake: Lake, http: PoliteClient | None = None) -> int:
     """Download the full ECB history and store it as lake/reference/ecb_fx.parquet; returns row count."""
     response = (http or PoliteClient()).get(ECB_HISTORY_URL)
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-        text = archive.read(archive.namelist()[0]).decode("utf-8")
+        members = [entry for entry in archive.infolist() if not entry.is_dir()
+                   and entry.filename.lower().endswith(".csv")]
+        if len(members) != 1:
+            raise ValueError("ECB rates archive must contain exactly one CSV file")
+        text = archive.read(members[0]).decode("utf-8")
     records = parse_ecb_csv(text)
     lake.fx_path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.Table.from_pylist(records, schema=SCHEMA), lake.fx_path, compression="zstd")
