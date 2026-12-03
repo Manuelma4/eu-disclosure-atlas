@@ -104,7 +104,12 @@ def _cmd_contracts(args: argparse.Namespace) -> int:
             return 1
         print(f"Event contracts in {args.out} are up to date")
         return 0
-    for path in write_contracts(args.out):
+    try:
+        paths = write_contracts(args.out)
+    except OSError as error:
+        print(f"contracts: {error}", file=sys.stderr)
+        return 2
+    for path in paths:
         print(path)
     return 0
 

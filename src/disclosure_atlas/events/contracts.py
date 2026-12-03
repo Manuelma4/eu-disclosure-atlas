@@ -12,6 +12,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -82,12 +83,17 @@ def render(event: EventType) -> str:
 
 def write_contracts(out_dir: Path | str) -> list[Path]:
     out = Path(out_dir)
+    paths = [out / f"{event.name}.json" for event in EVENT_TYPES]
+    for path in paths:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise OSError(f"expected a regular contract file at {path}")
     out.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for event in EVENT_TYPES:
-        path = out / f"{event.name}.json"
-        path.write_text(render(event), encoding="utf-8")
-        paths.append(path)
+    with TemporaryDirectory(dir=out, prefix=".contracts-") as directory:
+        stage = Path(directory)
+        for event, path in zip(EVENT_TYPES, paths):
+            (stage / path.name).write_text(render(event), encoding="utf-8")
+        for path in paths:
+            (stage / path.name).replace(path)
     return paths
 
 
