@@ -35,7 +35,18 @@ def _cmd_sources(_: argparse.Namespace) -> int:
 
 def _cmd_ingest(args: argparse.Namespace) -> int:
     end = args.end or date.today()
-    start = args.start or end - timedelta(days=args.days - 1)
+    start = args.start
+    if start is None:
+        if args.days < 1:
+            print("ingest: --days must be positive", file=sys.stderr)
+            return 2
+        if args.days > end.toordinal():
+            print("ingest: the window is outside the supported date range", file=sys.stderr)
+            return 2
+        start = end - timedelta(days=args.days - 1)
+    if start > end:
+        print("ingest: --start must be on or before --end", file=sys.stderr)
+        return 2
     connector = connectors.get(args.source)()
     report = ingest(connector, Lake(args.lake), start, end)
     print(report.summary())
