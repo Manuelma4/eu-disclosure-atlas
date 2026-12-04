@@ -9,6 +9,7 @@ the payload. Payload schemas are generated from the Pydantic models below and co
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -82,6 +83,11 @@ def render(event: EventType) -> str:
 
 
 def write_contracts(out_dir: Path | str) -> list[Path]:
+    """Stage both schemas, replace each file, and restore earlier files on I/O errors.
+
+    Replacements are sequential. A reader or process interruption can see a
+    mixed generation while both files are being installed.
+    """
     out = Path(out_dir)
     paths = [out / f"{event.name}.json" for event in EVENT_TYPES]
     for path in paths:
@@ -90,10 +96,31 @@ def write_contracts(out_dir: Path | str) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out, prefix=".contracts-") as directory:
         stage = Path(directory)
-        for event, path in zip(EVENT_TYPES, paths):
+        originals = stage / "originals"
+        originals.mkdir()
+        for event, path in zip(EVENT_TYPES, paths, strict=True):
             (stage / path.name).write_text(render(event), encoding="utf-8")
-        for path in paths:
-            (stage / path.name).replace(path)
+            if path.exists():
+                shutil.copy2(path, originals / path.name)
+        promoted = []
+        try:
+            for path in paths:
+                (stage / path.name).replace(path)
+                promoted.append(path)
+        except OSError as write_error:
+            failed = []
+            for path in reversed(promoted):
+                backup = originals / path.name
+                try:
+                    if backup.exists():
+                        backup.replace(path)
+                    else:
+                        path.unlink()
+                except OSError as error:
+                    failed.append(f"{path}: {error}")
+            if failed:
+                raise OSError(f"{write_error}; could not restore {', '.join(failed)}") from write_error
+            raise
     return paths
 
 
