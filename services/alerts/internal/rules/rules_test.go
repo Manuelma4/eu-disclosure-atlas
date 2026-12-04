@@ -47,3 +47,18 @@ func TestMatch(t *testing.T) {
 		t.Error("invalid payload accepted")
 	}
 }
+
+func TestDecodeRejectsBlankFilingID(t *testing.T) {
+	for _, raw := range []string{
+		`{"id":" ","first_seen_at":"2026-10-02T22:00:00Z"}`,
+		`{"id":"\t\n","first_seen_at":"2026-10-02T22:00:00Z"}`,
+	} {
+		if _, err := Decode([]byte(raw)); err == nil {
+			t.Error("Decode accepted a blank filing ID")
+		}
+	}
+	filing, err := Decode([]byte(payload))
+	if err != nil || filing.ID != "se_fi_pdmr:1" {
+		t.Fatalf("valid filing: %v, %v", filing, err)
+	}
+}

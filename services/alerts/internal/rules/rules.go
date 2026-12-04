@@ -39,7 +39,7 @@ func Decode(value []byte) (Filing, error) {
 	if err := json.Unmarshal(value, &f); err != nil {
 		return f, err
 	}
-	if f.ID == "" || f.FirstSeenAt.IsZero() {
+	if strings.TrimSpace(f.ID) == "" || f.FirstSeenAt.IsZero() {
 		return f, errors.New("id and first_seen_at are required")
 	}
 	return f, nil
