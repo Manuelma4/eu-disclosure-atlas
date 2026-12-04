@@ -23,6 +23,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Protocol
 
 import pyarrow as pa
@@ -262,9 +263,11 @@ class PriceStore:
         table = pa.Table.from_pylist([b.__dict__ for b in bars], schema=SCHEMA)
         table = table.replace_schema_metadata({f"atlas.{k}": v for k, v in meta.items()})
         self.folder.mkdir(parents=True, exist_ok=True)
-        tmp = self.path(isin).with_suffix(".tmp")
-        pq.write_table(table, tmp, compression="zstd")
-        tmp.replace(self.path(isin))
+        destination = self.path(isin)
+        with TemporaryDirectory(dir=self.folder, prefix=".price-cache-") as directory:
+            staged = Path(directory) / destination.name
+            pq.write_table(table, staged, compression="zstd")
+            staged.replace(destination)
         return PriceHistory(isin=isin, listing=listing, provider=self.provider.name, fetched_at=fetched_at, bars=bars)
 
     def _read(self, isin: str) -> PriceHistory | None:

@@ -140,3 +140,30 @@ def test_yfinance_resolves_a_swedish_isin(tmp_path):
     history = store.get("SE0000115446", date.today() - timedelta(days=30))  # a large Stockholm-listed issuer
     assert history.listing.ticker.endswith(".ST") and history.listing.currency == "SEK"
     assert len(history.bars) > 10
+
+
+def test_cache_refresh_failure_keeps_the_old_cache_and_foreign_staging(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from disclosure_atlas.lake import Lake
+    from disclosure_atlas.reference import prices
+
+    store = PriceStore(Lake(tmp_path), CountingProvider(), max_age=timedelta(seconds=-1))
+    start = date.today() - timedelta(days=14)
+    original = store.get(EXAMPLE_ISIN, start)
+    target = store.path(EXAMPLE_ISIN)
+    before = target.read_bytes()
+    foreign = target.with_suffix('.tmp')
+    foreign.write_bytes(b'other writer staging')
+
+    def interrupt(table, path, **options):
+        Path(path).write_bytes(b'partial parquet')
+        raise OSError('injected write failure')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(prices.pq, 'write_table', interrupt)
+        assert store.get(EXAMPLE_ISIN, start) == original
+    assert target.read_bytes() == before
+    assert foreign.read_bytes() == b'other writer staging'
+    assert set(target.parent.iterdir()) == {target, foreign}
+    assert store.get(EXAMPLE_ISIN, start).bars == original.bars
