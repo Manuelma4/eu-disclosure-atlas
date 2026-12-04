@@ -75,10 +75,15 @@ def parse_firds_zip(
     content: bytes, file_date: date | None, fetched_at: datetime, wanted: set[str] | None = None
 ) -> Iterator[dict[str, Any]]:
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
-        for name in archive.namelist():
-            if name.lower().endswith(".xml"):
-                with archive.open(name) as stream:
-                    yield from parse_firds_xml(stream, file_date, fetched_at, wanted)
+        members = [member for member in archive.infolist() if member.filename.lower().endswith(".xml")]
+        names = set()
+        for member in members:
+            if member.filename in names:
+                raise ValueError(f"Duplicate FIRDS XML member: {member.filename}")
+            names.add(member.filename)
+        for member in members:
+            with archive.open(member) as stream:
+                yield from parse_firds_xml(stream, file_date, fetched_at, wanted)
 
 
 def latest_full_files(http: PoliteClient, today: date | None = None) -> tuple[date, list[str]]:
