@@ -52,3 +52,25 @@ lists what it received on `GET /deliveries`.
 # unit tests; the PostgreSQL tests run when ATLAS_TEST_DATABASE_URL points to a server (admin connection)
 docker run --rm -v "$PWD":/src -w /src/services/alerts golang:1.27 go test -race ./...
 ```
+
+### Run the delivery checks locally
+
+From `services/alerts`, use Go 1.27 and PostgreSQL 16 tools on `PATH`. These two
+integration tests use a throwaway database, a loopback HTTP receiver, a fake
+producer and a fake mailer. The test helper drops and recreates databases named
+`alerts_test_*` on the supplied server. Point it at a disposable cluster.
+
+```bash
+(
+  set -e
+  test_root=$(mktemp -d /tmp/atlas-alerts.XXXXXX)
+  trap 'pg_ctl -D "$test_root/data" -m fast -w stop >/dev/null 2>&1 || true; rm -rf -- "$test_root"' EXIT
+  initdb -D "$test_root/data" --username=postgres --auth-local=trust --auth-host=reject --no-locale >/dev/null
+  pg_ctl -D "$test_root/data" -l "$test_root/postgres.log" \
+    -o "-h '' -k $test_root -p 54839" -w start
+
+  ATLAS_TEST_DATABASE_URL="postgres://postgres@/postgres?host=$test_root&port=54839&sslmode=disable" \
+    go test -count=1 -v -run '^(TestFilingToWebhookAndEmailWithRetriesAndDeadLetter|TestLastTierSendsToDeadLetterTopic)$' \
+      ./internal/delivery
+)
+```
