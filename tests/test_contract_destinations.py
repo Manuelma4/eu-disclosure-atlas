@@ -54,3 +54,25 @@ def test_contract_regeneration_restores_first_target_if_second_replace_fails(tmp
         assert not first.exists()
     assert second.read_bytes() == b"second previous generation\n"
     assert not list(tmp_path.glob(".contracts-*"))
+
+
+def test_failed_restore_retains_the_original_contract_for_manual_recovery(tmp_path, monkeypatch, capsys):
+    first, second = [tmp_path / f'{event.name}.json' for event in EVENT_TYPES]
+    first.write_bytes(b'original first schema\n')
+    second.write_bytes(b'original second schema\n')
+    replace = type(first).replace
+
+    def fail_install_and_restore(source, target):
+        if target == second or (target == first and source.parent.name == 'originals'):
+            raise OSError('injected I/O error')
+        return replace(source, target)
+
+    monkeypatch.setattr(type(first), 'replace', fail_install_and_restore)
+    assert main(['contracts', '--out', str(tmp_path)]) == 2
+    output = capsys.readouterr()
+    backups = list(tmp_path.glob(f'.contracts-*/originals/{first.name}'))
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == b'original first schema\n'
+    assert output.out == ''
+    assert str(backups[0].parent.parent) in output.err
+    assert second.read_bytes() == b'original second schema\n'

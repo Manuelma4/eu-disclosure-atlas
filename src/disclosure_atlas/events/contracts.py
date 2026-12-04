@@ -13,7 +13,7 @@ import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -86,7 +86,8 @@ def write_contracts(out_dir: Path | str) -> list[Path]:
     """Stage both schemas, replace each file, and restore earlier files on I/O errors.
 
     Replacements are sequential. A reader or process interruption can see a
-    mixed generation while both files are being installed.
+    mixed generation while both files are being installed. If restoration fails,
+    the error reports the directory containing the remaining recovery copies.
     """
     out = Path(out_dir)
     paths = [out / f"{event.name}.json" for event in EVENT_TYPES]
@@ -94,8 +95,9 @@ def write_contracts(out_dir: Path | str) -> list[Path]:
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise OSError(f"expected a regular contract file at {path}")
     out.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=out, prefix=".contracts-") as directory:
-        stage = Path(directory)
+    stage = Path(mkdtemp(dir=out, prefix=".contracts-"))
+    retain_stage = False
+    try:
         originals = stage / "originals"
         originals.mkdir()
         for event, path in zip(EVENT_TYPES, paths, strict=True):
@@ -119,8 +121,14 @@ def write_contracts(out_dir: Path | str) -> list[Path]:
                 except OSError as error:
                     failed.append(f"{path}: {error}")
             if failed:
-                raise OSError(f"{write_error}; could not restore {', '.join(failed)}") from write_error
+                retain_stage = True
+                raise OSError(
+                    f"{write_error}; could not restore {', '.join(failed)}; recovery copies remain in {stage}"
+                ) from write_error
             raise
+    finally:
+        if not retain_stage:
+            shutil.rmtree(stage)
     return paths
 
 
