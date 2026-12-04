@@ -42,10 +42,13 @@ def cached_keys(path: Path, schema: pa.Schema, key: str) -> set[str]:
 def merge_write(path: Path, schema: pa.Schema, key: str, records: Iterable[dict[str, Any]]) -> int:
     """Replace the cached rows of every key in ``records`` and keep the others; returns the total row count.
 
-    Writes to a temporary file first, so a reader never sees a half-written cache.
+    Empty updates leave an existing cache intact. Writes go through a temporary file.
     """
     new = pa.Table.from_pylist(list(records), schema=schema)
+    existing = path.is_file()
     old = read_cache(path, schema)
+    if not len(new) and existing:
+        return len(old)
     if len(new):
         old = old.filter(pc.invert(pc.is_in(old.column(key), value_set=new.column(key).unique())))
     table = pa.concat_tables([old, new]).sort_by([(key, "ascending")])
