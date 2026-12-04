@@ -330,3 +330,15 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+def test_full_file_catalog_refuses_a_truncated_response():
+    class PartialHttp(FakeHttp):
+        def get(self, url, params=None):
+            response = super().get(url, params)
+            payload = response.json()
+            payload['response']['numFound'] = len(payload['response']['docs']) + 1
+            return Response(payload)
+
+    with pytest.raises(ValueError, match='Incomplete FIRDS file catalog'):
+        firds.latest_full_files(PartialHttp(), date(2026, 10, 20))

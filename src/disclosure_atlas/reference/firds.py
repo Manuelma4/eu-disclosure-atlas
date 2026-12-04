@@ -91,8 +91,13 @@ def latest_full_files(http: PoliteClient, today: date | None = None) -> tuple[da
         "wt": "json",
         "rows": 1000,
     })
+    catalog = response.json()["response"]
+    documents = catalog["docs"]
+    total = catalog.get("numFound", len(documents))
+    if type(total) is not int or total != len(documents):
+        raise ValueError("Incomplete FIRDS file catalog")
     files = [
-        doc for doc in response.json()["response"]["docs"]
+        doc for doc in documents
         if doc.get("file_type") == "FULINS" and str(doc.get("file_name", "")).startswith(FILE_PREFIX)
     ]
     if not files:
