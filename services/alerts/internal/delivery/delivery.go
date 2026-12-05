@@ -295,7 +295,8 @@ func (d *Deliverer) email(n Notification) email.Message {
 }
 
 func truncate(s string, n int) string {
-	s = strings.ToValidUTF8(s, "")
+	// PostgreSQL text cannot store a NUL code point.
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
 	if len(s) <= n {
 		return s
 	}
