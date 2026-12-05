@@ -330,3 +330,22 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+def test_gleif_conflicting_rows_preserve_existing_cache(lake, monkeypatch):
+    http = FakeHttp()
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI], http=http) == (1, 1)
+    path = lake.reference_path("gleif_lei")
+    original = path.read_bytes()
+    records = [gleif_record(EXAMPLE_LEI, "First Name"), gleif_record(EXAMPLE_LEI.lower(), "Other Name")]
+    monkeypatch.setattr(http, "get", lambda *args, **kwargs: Response({"data": records}))
+
+    with pytest.raises(ValueError, match="Conflicting GLEIF records"):
+        gleif.refresh_lei(lake, [EXAMPLE_LEI], refresh=True, http=http)
+    assert path.read_bytes() == original
+
+
+def test_gleif_identical_rows_produce_one_normalized_record():
+    records = [gleif_record(EXAMPLE_LEI, "Example Name"), gleif_record(EXAMPLE_LEI.lower(), "Example Name")]
+    [record] = gleif.parse_gleif({"data": records}, NOW)
+    assert record["lei"] == EXAMPLE_LEI

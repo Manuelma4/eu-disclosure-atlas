@@ -23,7 +23,7 @@ LEI_PATTERN = re.compile(r"^[A-Z0-9]{18}[0-9]{2}$")
 
 
 def parse_gleif(payload: dict[str, Any], fetched_at: datetime) -> list[dict[str, Any]]:
-    records = []
+    records: dict[str, dict[str, Any]] = {}
     for item in payload.get("data") or []:
         attributes = item.get("attributes") or {}
         entity = attributes.get("entity") or {}
@@ -31,7 +31,7 @@ def parse_gleif(payload: dict[str, Any], fetched_at: datetime) -> list[dict[str,
         lei = (attributes.get("lei") or item.get("id") or "").upper()
         if not lei:
             continue
-        records.append({
+        record = {
             "lei": lei,
             "legal_name": (entity.get("legalName") or {}).get("name"),
             "legal_country": (entity.get("legalAddress") or {}).get("country"),
@@ -40,8 +40,11 @@ def parse_gleif(payload: dict[str, Any], fetched_at: datetime) -> list[dict[str,
             "entity_status": entity.get("status"),
             "registration_status": registration.get("status"),
             "fetched_at": fetched_at,
-        })
-    return records
+        }
+        if lei in records and records[lei] != record:
+            raise ValueError(f"Conflicting GLEIF records for {lei}")
+        records[lei] = record
+    return list(records.values())
 
 
 def fetch_lei_records(leis: Iterable[str], http: PoliteClient) -> list[dict[str, Any]]:
