@@ -50,7 +50,10 @@ def fetch_lei_records(leis: Iterable[str], http: PoliteClient) -> list[dict[str,
     for start in range(0, len(wanted), BATCH):
         batch = wanted[start : start + BATCH]
         response = http.get(GLEIF_URL, params={"filter[lei]": ",".join(batch), "page[size]": len(batch)})
-        records += parse_gleif(response.json(), datetime.now(UTC))
+        returned = parse_gleif(response.json(), datetime.now(UTC))
+        if not {record["lei"] for record in returned}.issubset(batch):
+            raise ValueError("GLEIF response contains an unrequested LEI")
+        records += returned
     return records
 
 

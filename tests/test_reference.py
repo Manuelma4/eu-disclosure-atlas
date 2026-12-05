@@ -330,3 +330,19 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+def test_gleif_unrequested_response_does_not_replace_reference_cache(tmp_path):
+    lake = Lake(tmp_path)
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI], http=FakeHttp()) == (1, 1)
+    cache = lake.reference_path('gleif_lei')
+    original = cache.read_bytes()
+
+    class UnrelatedResponse(FakeHttp):
+        def get(self, url, params=None):
+            assert url == gleif.GLEIF_URL
+            return Response({'data': [gleif_record(OTHER_LEI, 'Unrelated issuer')]})
+
+    with pytest.raises(ValueError, match='GLEIF response contains an unrequested LEI'):
+        gleif.refresh_lei(lake, [EXAMPLE_LEI], refresh=True, http=UnrelatedResponse())
+    assert cache.read_bytes() == original
