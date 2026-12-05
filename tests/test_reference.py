@@ -330,3 +330,16 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+def test_openfigi_normalizes_explicit_isins_before_skipping_cached_rows(tmp_path, monkeypatch):
+    monkeypatch.delenv(openfigi.API_KEY_ENV, raising=False)
+    lake = Lake(tmp_path)
+    http = FakeHttp()
+    assert openfigi.refresh_figi(lake, [EXAMPLE_ISIN], http=http) == (1, 3)
+    http.calls.clear()
+    supplied = [EXAMPLE_ISIN.lower(), f' {EXAMPLE_ISIN} ']
+    assert openfigi.refresh_figi(lake, supplied, http=http) == (0, 3)
+    assert http.calls == []
+    assert openfigi.refresh_figi(lake, supplied, refresh=True, http=http) == (1, 3)
+    assert len(http.calls) == 1

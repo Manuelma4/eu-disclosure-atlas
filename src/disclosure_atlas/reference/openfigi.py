@@ -90,6 +90,10 @@ def parse_mapping(isins: list[str], payload: list[dict[str, Any]], fetched_at: d
     return records
 
 
+def _normalized_isins(isins: Iterable[str]) -> set[str]:
+    return {isin.strip().upper() for isin in isins if len(isin.strip()) == 12}
+
+
 def fetch_listings(
     isins: Iterable[str], http: PoliteClient | None = None, api_key: str | None = None
 ) -> list[dict[str, Any]]:
@@ -99,7 +103,7 @@ def fetch_listings(
     else:
         http.min_interval = max(http.min_interval, interval)
     headers = {"X-OPENFIGI-APIKEY": api_key} if api_key else None
-    wanted = sorted({isin.strip().upper() for isin in isins if len(isin.strip()) == 12})
+    wanted = sorted(_normalized_isins(isins))
     records: list[dict[str, Any]] = []
     for start in range(0, len(wanted), batch):
         chunk = wanted[start : start + batch]
@@ -114,7 +118,7 @@ def refresh_figi(
 ) -> tuple[int, int]:
     """Map the lake's ISINs (or ``isins``); only uncached ones unless ``refresh``. Returns (ISINs mapped, rows)."""
     path = lake.reference_path("openfigi_listings")
-    wanted = set(isins) if isins is not None else lake_identifiers(lake, ISIN_SQL)
+    wanted = _normalized_isins(isins if isins is not None else lake_identifiers(lake, ISIN_SQL))
     if not refresh:
         wanted -= cached_keys(path, FIGI_SCHEMA, "isin")
     records = fetch_listings(wanted, http, os.environ.get(API_KEY_ENV) or None) if wanted else []
