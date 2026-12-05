@@ -18,6 +18,7 @@ import hashlib
 import math
 import os
 import random
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -209,6 +210,13 @@ def provider_from_env() -> PriceProvider:
         return NoPrices()
 
 
+def _cache_isin(isin: str) -> str:
+    isin = isin.upper()
+    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
+        raise ValueError("Invalid price cache ISIN")
+    return isin
+
+
 class PriceStore:
     """Read-through cache of daily bars per ISIN under lake/reference/prices/<provider>/."""
 
@@ -226,10 +234,10 @@ class PriceStore:
             return self._locks.setdefault(isin, threading.Lock())
 
     def path(self, isin: str) -> Path:
-        return self.folder / f"{isin}.parquet"
+        return self.folder / f"{_cache_isin(isin)}.parquet"
 
     def get(self, isin: str, start: date, end: date | None = None) -> PriceHistory:
-        isin = isin.upper()
+        isin = _cache_isin(isin)
         end = end or date.today()
         with self._lock(isin):
             cached = self._read(isin)

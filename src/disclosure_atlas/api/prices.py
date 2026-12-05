@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from ..normalize import valid_isin
 from ..reference.prices import PriceStore
 from .readmodel import ReadModel
 
@@ -61,6 +62,10 @@ def prices_router(read_model: ReadModel, store: PriceStore) -> APIRouter:
         Prices come from a pluggable provider (yfinance in development) and are cached in the lake's reference
         area. They are unadjusted closing prices of the listing on the issuer's home market. Not investment advice.
         """
+        if isin is not None:
+            isin = valid_isin(isin)
+            if isin is None:
+                raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, "Invalid ISIN override")
         lei = lei.upper()
         start = dt.date.today() - dt.timedelta(days=days)
         with read_model.snapshot() as snap:

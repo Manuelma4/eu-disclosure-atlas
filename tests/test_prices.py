@@ -140,3 +140,37 @@ def test_yfinance_resolves_a_swedish_isin(tmp_path):
     history = store.get("SE0000115446", date.today() - timedelta(days=30))  # a large Stockholm-listed issuer
     assert history.listing.ticker.endswith(".ST") and history.listing.currency == "SEK"
     assert len(history.bars) > 10
+
+
+def test_price_override_rejects_an_invalid_isin_before_store_access(lake, monkeypatch):  # noqa: F811
+    store = PriceStore(lake, SyntheticProvider())
+    original_get = store.get
+    calls = []
+
+    def record(isin, *args):
+        calls.append(isin)
+        return original_get(isin, *args)
+
+    monkeypatch.setattr(store, 'get', record)
+    client = TestClient(create_app(str(lake.root), price_store=store))
+    route = f'/v1/issuers/{EXAMPLE_LEI}/prices'
+    for value in ('UNKNOWN', ''):
+        response = client.get(route, params={'isin': value, 'days': 90})
+        assert response.status_code == 422
+    assert calls == []
+    response = client.get(route, params={'isin': EXAMPLE_ISIN.lower(), 'days': 90})
+    assert response.status_code == 200 and response.json()['isin'] == EXAMPLE_ISIN
+    assert calls == [EXAMPLE_ISIN]
+
+
+def test_price_cache_refuses_non_isin_keys_before_provider_access(tmp_path):
+    from disclosure_atlas.lake import Lake
+
+    provider = CountingProvider()
+    store = PriceStore(Lake(tmp_path), provider)
+    with pytest.raises(ValueError, match='Invalid price cache ISIN'):
+        store.get('UNKNOWN', date(2026, 12, 1))
+    with pytest.raises(ValueError, match='Invalid price cache ISIN'):
+        store.path('UNKNOWN')
+    assert provider.calls == 0
+    assert not store.folder.exists()
