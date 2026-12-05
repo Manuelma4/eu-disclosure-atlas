@@ -134,11 +134,11 @@ class YFinanceProvider:
             currency = (ticker.history_metadata or {}).get("currency")
         bars = []
         for index, row in frame.iterrows():
-            close = row.get("Close")
-            if close is None or math.isnan(close):
+            close = _num(row.get("Close"))
+            if close is None:
                 continue
             bars.append(Bar(date=index.date(), open=_num(row.get("Open")), high=_num(row.get("High")),
-                            low=_num(row.get("Low")), close=float(close), volume=_num(row.get("Volume"))))
+                            low=_num(row.get("Low")), close=close, volume=_num(row.get("Volume"))))
         return Listing(listing.ticker, currency or listing.currency, listing.exchange), bars
 
 
@@ -190,9 +190,9 @@ def _home_ccy(isin: str) -> str:
 def _num(value: object) -> float | None:
     try:
         number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    return None if math.isnan(number) else number
+    return number if math.isfinite(number) else None
 
 
 def provider_from_env() -> PriceProvider:

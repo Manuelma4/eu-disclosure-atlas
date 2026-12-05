@@ -140,3 +140,34 @@ def test_yfinance_resolves_a_swedish_isin(tmp_path):
     history = store.get("SE0000115446", date.today() - timedelta(days=30))  # a large Stockholm-listed issuer
     assert history.listing.ticker.endswith(".ST") and history.listing.currency == "SEK"
     assert len(history.bars) > 10
+
+
+def test_yfinance_discards_missing_closes_and_caches_finite_fields(lake, monkeypatch):  # noqa: F811
+    import sys
+    from types import SimpleNamespace
+
+    from disclosure_atlas.reference.prices import YFinanceProvider
+
+    today = datetime.combine(date.today(), datetime.min.time())
+    rows = [
+        (today - timedelta(days=3), {"Close": float("inf")}),
+        (today - timedelta(days=2), {"Close": None}),
+        (today - timedelta(days=1), {"Open": float("-inf"), "High": 11.0, "Low": 8.0,
+                                      "Close": 10.0, "Volume": float("nan")}),
+    ]
+    ticker = SimpleNamespace(history=lambda **kwargs: SimpleNamespace(iterrows=lambda: iter(rows)),
+                             history_metadata={"currency": "SEK"})
+    monkeypatch.setitem(sys.modules, "yfinance", SimpleNamespace(Ticker=lambda symbol: ticker))
+    provider = YFinanceProvider()
+    monkeypatch.setattr(provider, "_polite", lambda: None)
+    monkeypatch.setattr(provider, "resolve", lambda isin: Listing("FIXTURE.ST", None))
+    store = PriceStore(lake, provider)
+    expected = Bar(date=(today - timedelta(days=1)).date(), open=None, high=11.0, low=8.0, close=10.0, volume=None)
+
+    loaded = store.get(EXAMPLE_ISIN, date.today() - timedelta(days=7))
+    assert loaded.bars == [expected]
+    assert PriceStore(lake, provider).get(EXAMPLE_ISIN, date.today() - timedelta(days=7)).bars == [expected]
+    client = TestClient(create_app(str(lake.root), price_store=store))
+    response = client.get(f"/v1/issuers/{EXAMPLE_LEI}/prices")
+    assert response.status_code == 200
+    assert response.json()["bars"] == [{**expected.__dict__, "date": expected.date.isoformat()}]
