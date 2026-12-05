@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -12,6 +14,19 @@ from . import __version__
 
 USER_AGENT = f"eu-disclosure-atlas/{__version__} (+https://github.com/Manuelma4/eu-disclosure-atlas)"
 _RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
+def _retry_delay(value: str, fallback: float) -> float:
+    """Interpret the delay-seconds and HTTP-date forms from RFC 9110 §10.2.3."""
+    if value.isascii() and value.isdecimal():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return max(0, when.timestamp() - time.time())
+    except (ValueError, OverflowError, OSError):
+        return fallback
 
 
 class PoliteClient:
@@ -59,7 +74,9 @@ class PoliteClient:
                 self._last_request[host] = time.monotonic()
             if response.status_code in _RETRY_STATUS and attempt < self.retries:
                 retry_after = response.headers.get("Retry-After", "")
-                time.sleep(float(retry_after) if retry_after.isdigit() else 2**attempt)
+                delay = _retry_delay(retry_after, 2**attempt)
+                if delay:
+                    time.sleep(delay)
                 continue
             response.raise_for_status()
             return response
