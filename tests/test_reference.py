@@ -330,3 +330,35 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+@pytest.mark.parametrize(("retry_after", "expected"), [("1", [1.0]), ("60", [60.0]), ("3600", []), ("9" * 400, [])])
+def test_atlas_retry_respects_wait_budget_without_retrying_early(monkeypatch, retry_after, expected):
+    import httpx
+
+    from disclosure_atlas import http as atlas_http
+
+    sleeps, attempts = [], []
+    monkeypatch.setattr(atlas_http.time, "sleep", sleeps.append)
+
+    def serve(request):
+        attempts.append(request)
+        if len(attempts) == 1:
+            return httpx.Response(429, headers={"Retry-After": retry_after})
+        return httpx.Response(200, json={"fixture": True})
+
+    client = PoliteClient(min_interval=0)
+    client._client.close()
+    client._client = httpx.Client(transport=httpx.MockTransport(serve))
+    try:
+        if expected:
+            assert client.get("https://fixture.test").json() == {"fixture": True}
+            assert len(attempts) == 2
+        else:
+            with pytest.raises(httpx.HTTPStatusError) as error:
+                client.get("https://fixture.test")
+            assert error.value.response.status_code == 429
+            assert len(attempts) == 1
+        assert sleeps == expected
+    finally:
+        client.close()

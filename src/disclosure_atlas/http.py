@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -15,9 +16,14 @@ _RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
 class PoliteClient:
-    def __init__(self, min_interval: float = 1.0, timeout: float = 90.0, retries: int = 4) -> None:
+    def __init__(self, min_interval: float = 1.0, timeout: float = 90.0, retries: int = 4,
+                 *, max_retry_wait: float = 60.0) -> None:
+        """Bound each retry delay. Surface an error if retrying would require a longer wait."""
+        if not math.isfinite(max_retry_wait) or max_retry_wait < 0:
+            raise ValueError("max_retry_wait must be finite and nonnegative")
         self.min_interval = min_interval
         self.retries = retries
+        self.max_retry_wait = max_retry_wait
         self._client = httpx.Client(
             timeout=timeout, follow_redirects=True, headers={"User-Agent": USER_AGENT}
         )
@@ -51,16 +57,19 @@ class PoliteClient:
             try:
                 response = self._client.request(method, url, params=params, data=data, json=json, headers=headers)
             except httpx.TransportError:
-                if attempt == self.retries:
+                delay = 2**attempt
+                if attempt == self.retries or delay > self.max_retry_wait:
                     raise
-                time.sleep(2**attempt)
+                time.sleep(delay)
                 continue
             finally:
                 self._last_request[host] = time.monotonic()
             if response.status_code in _RETRY_STATUS and attempt < self.retries:
                 retry_after = response.headers.get("Retry-After", "")
-                time.sleep(float(retry_after) if retry_after.isdigit() else 2**attempt)
-                continue
+                delay = float(retry_after) if retry_after.isascii() and retry_after.isdecimal() else 2**attempt
+                if delay <= self.max_retry_wait:
+                    time.sleep(delay)
+                    continue
             response.raise_for_status()
             return response
         raise RuntimeError("unreachable")
