@@ -29,3 +29,32 @@ def test_cache_is_built_once_per_snapshot(lake):  # noqa: F811
     assert model._cache is cache and cache[0] == version
     with model.snapshot(as_of=int(version)) as pinned:  # time travel bypasses the cache
         assert pinned.pinned and pinned.one("SELECT count(*) AS n FROM insider_transactions")["n"] == count
+
+
+def test_failed_gold_cache_construction_closes_open_connections(lake, monkeypatch):  # noqa: F811
+    import pytest
+
+    from disclosure_atlas.api import readmodel
+
+    class Connection:
+        def __init__(self):
+            self.closed = False
+
+        def execute(self, query):
+            raise RuntimeError("fixture cache setup failure")
+
+        def close(self):
+            self.closed = True
+
+    model = ReadModel(lake, cache_gold=True)
+    version = lake.version()
+    source, target = Connection(), Connection()
+    with monkeypatch.context() as context:
+        context.setattr(lake, "connect", lambda **kwargs: source)
+        context.setattr(readmodel.duckdb, "connect", lambda: target)
+        with pytest.raises(RuntimeError, match="fixture cache setup failure"):
+            model._cached(version)
+    assert source.closed and target.closed
+    assert model._cache is None
+    with model.snapshot() as snapshot:
+        assert snapshot.one("SELECT count(*) AS n FROM insider_transactions")["n"] == 3

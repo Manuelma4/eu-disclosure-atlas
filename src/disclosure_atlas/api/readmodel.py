@@ -14,7 +14,7 @@ import os
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -82,17 +82,20 @@ class ReadModel:
             if self._cache is not None and self._cache[0] == version:
                 return self._cache[1]
             start = time.perf_counter()
-            source = self.lake.connect(as_of=version)
-            con = duckdb.connect()
-            con.execute("SET GLOBAL TimeZone = 'UTC'")
+            con = None
             try:
-                available = {name for (name,) in source.execute("SHOW TABLES").fetchall()}
-                for table in (*GOLD_TABLES, *(t for t in ENRICHMENT_TABLES if t in available)):
-                    con.register("_gold", source.execute(f"SELECT * FROM {table}").fetch_arrow_table())
-                    con.execute(f"CREATE TABLE {table} AS SELECT * FROM _gold")
-                    con.unregister("_gold")
-            finally:
-                source.close()
+                with closing(self.lake.connect(as_of=version)) as source:
+                    con = duckdb.connect()
+                    con.execute("SET GLOBAL TimeZone = 'UTC'")
+                    available = {name for (name,) in source.execute("SHOW TABLES").fetchall()}
+                    for table in (*GOLD_TABLES, *(t for t in ENRICHMENT_TABLES if t in available)):
+                        con.register("_gold", source.execute(f"SELECT * FROM {table}").fetch_arrow_table())
+                        con.execute(f"CREATE TABLE {table} AS SELECT * FROM _gold")
+                        con.unregister("_gold")
+            except BaseException:
+                if con is not None:
+                    con.close()
+                raise
             self._cache = (version, con)
             log.info("Cached gold for snapshot %s in %.0f ms", version, (time.perf_counter() - start) * 1000)
             return con
