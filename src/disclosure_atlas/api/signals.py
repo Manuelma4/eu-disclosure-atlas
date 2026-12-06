@@ -99,7 +99,7 @@ def signals_router(lake_root: Path) -> APIRouter:
         if not scores.exists() or not meta_path.exists():
             return SignalsPage(disclaimer=DISCLAIMER, model=None, scored_at=None, snapshot=None, drift=None, items=[])
         meta = json.loads(meta_path.read_text())
-        where, params = ["TRUE"], []
+        where, params = ["score BETWEEN 0.0 AND 1.0"], []
         if country:
             where.append(f"country IN ({', '.join('?' * len(country))})")
             params += [c.upper() for c in country]
