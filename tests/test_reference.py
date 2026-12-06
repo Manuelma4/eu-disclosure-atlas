@@ -330,3 +330,18 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+def test_gleif_resource_and_attribute_identifiers_must_agree():
+    conflicting = gleif_record(EXAMPLE_LEI, "Conflicting Record")
+    conflicting["id"] = OTHER_LEI
+    with pytest.raises(ValueError, match="GLEIF resource ID"):
+        gleif.parse_gleif({"data": [conflicting]}, NOW)
+
+    matching = gleif_record(EXAMPLE_LEI, "Equivalent Record")
+    matching["id"] = EXAMPLE_LEI.lower()
+    [record] = gleif.parse_gleif({"data": [matching]}, NOW)
+    assert record["lei"] == EXAMPLE_LEI
+    del matching["attributes"]["lei"]
+    [fallback] = gleif.parse_gleif({"data": [matching]}, NOW)
+    assert fallback["lei"] == EXAMPLE_LEI

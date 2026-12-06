@@ -28,7 +28,11 @@ def parse_gleif(payload: dict[str, Any], fetched_at: datetime) -> list[dict[str,
         attributes = item.get("attributes") or {}
         entity = attributes.get("entity") or {}
         registration = attributes.get("registration") or {}
-        lei = (attributes.get("lei") or item.get("id") or "").upper()
+        attribute_lei = (attributes.get("lei") or "").upper()
+        resource_lei = (item.get("id") or "").upper()
+        if attribute_lei and resource_lei and attribute_lei != resource_lei:
+            raise ValueError("GLEIF resource ID does not match attributes.lei")
+        lei = attribute_lei or resource_lei
         if not lei:
             continue
         records.append({
