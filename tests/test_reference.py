@@ -330,3 +330,36 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+@pytest.mark.parametrize("operation", ["gleif", "firds", "openfigi"])
+@pytest.mark.parametrize("borrowed", [False, True])
+def test_reference_fetch_closes_only_its_own_client(lake, monkeypatch, operation, borrowed):
+    closed = []
+    http = FakeHttp()
+    monkeypatch.setattr(http, "close", lambda: closed.append(True), raising=False)
+    module = {"gleif": gleif, "firds": firds, "openfigi": openfigi}[operation]
+    monkeypatch.setattr(module, "PoliteClient", lambda **kwargs: http)
+    supplied = http if borrowed else None
+    if operation == "gleif":
+        assert gleif.refresh_lei(lake, [EXAMPLE_LEI], http=supplied) == (1, 1)
+    if operation == "firds":
+        assert firds.refresh_firds(lake, [EXAMPLE_ISIN], http=supplied) == (1, 1)
+    if operation == "openfigi":
+        assert openfigi.fetch_listings([EXAMPLE_ISIN], supplied)
+    assert closed == ([] if borrowed else [True])
+
+
+def test_owned_openfigi_client_closes_after_failed_request(monkeypatch):
+    closed = []
+    http = FakeHttp()
+    monkeypatch.setattr(http, "close", lambda: closed.append(True), raising=False)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("fixture request failure")
+
+    monkeypatch.setattr(http, "post_json", fail)
+    monkeypatch.setattr(openfigi, "PoliteClient", lambda **kwargs: http)
+    with pytest.raises(RuntimeError, match="fixture request failure"):
+        openfigi.fetch_listings([EXAMPLE_ISIN])
+    assert closed == [True]

@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
+from contextlib import closing, nullcontext
 from datetime import date
 
 import pyarrow as pa
@@ -37,7 +38,8 @@ def parse_ecb_csv(text: str) -> list[dict[str, object]]:
 
 def refresh_ecb_rates(lake: Lake, http: PoliteClient | None = None) -> int:
     """Download the full ECB history and store it as lake/reference/ecb_fx.parquet; returns row count."""
-    response = (http or PoliteClient()).get(ECB_HISTORY_URL)
+    with closing(PoliteClient()) if http is None else nullcontext(http) as client:
+        response = client.get(ECB_HISTORY_URL)
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         text = archive.read(archive.namelist()[0]).decode("utf-8")
     records = parse_ecb_csv(text)

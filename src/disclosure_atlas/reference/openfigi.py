@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
@@ -94,18 +95,17 @@ def fetch_listings(
     isins: Iterable[str], http: PoliteClient | None = None, api_key: str | None = None
 ) -> list[dict[str, Any]]:
     batch, interval = LIMITS_WITH_KEY if api_key else LIMITS_WITHOUT_KEY
-    if http is None:
-        http = PoliteClient(min_interval=interval)
-    else:
-        http.min_interval = max(http.min_interval, interval)
+
     headers = {"X-OPENFIGI-APIKEY": api_key} if api_key else None
     wanted = sorted({isin.strip().upper() for isin in isins if len(isin.strip()) == 12})
     records: list[dict[str, Any]] = []
-    for start in range(0, len(wanted), batch):
-        chunk = wanted[start : start + batch]
-        jobs = [{"idType": "ID_ISIN", "idValue": isin} for isin in chunk]
-        response = http.post_json(MAPPING_URL, jobs, headers=headers)
-        records += parse_mapping(chunk, response.json(), datetime.now(UTC))
+    with closing(PoliteClient(min_interval=interval)) if http is None else nullcontext(http) as client:
+        client.min_interval = max(client.min_interval, interval)
+        for start in range(0, len(wanted), batch):
+            chunk = wanted[start : start + batch]
+            jobs = [{"idType": "ID_ISIN", "idValue": isin} for isin in chunk]
+            response = client.post_json(MAPPING_URL, jobs, headers=headers)
+            records += parse_mapping(chunk, response.json(), datetime.now(UTC))
     return records
 
 

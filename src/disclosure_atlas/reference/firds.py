@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import zipfile
 from collections.abc import Iterable, Iterator
+from contextlib import closing, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from typing import IO, Any
 from xml.etree.ElementTree import iterparse
@@ -113,14 +114,14 @@ def refresh_firds(
     lake: Lake, isins: Iterable[str] | None = None, *, keep_all: bool = False, http: PoliteClient | None = None
 ) -> tuple[int, int]:
     """Read the latest weekly equity files and cache the lake's ISINs (or ``isins``). Returns (found, total)."""
-    http = http or PoliteClient()
     wanted = None if keep_all else (set(isins) if isins is not None else lake_identifiers(lake, ISIN_SQL))
     if wanted is not None and not wanted:
         return 0, merge_write(lake.reference_path("firds_instruments"), FIRDS_SCHEMA, "isin", [])
-    file_date, links = latest_full_files(http)
     records: list[dict[str, Any]] = []
-    for link in links:
-        content = http.get(link).content
-        records += parse_firds_zip(content, file_date, datetime.now(UTC), wanted)
+    with closing(PoliteClient()) if http is None else nullcontext(http) as client:
+        file_date, links = latest_full_files(client)
+        for link in links:
+            content = client.get(link).content
+            records += parse_firds_zip(content, file_date, datetime.now(UTC), wanted)
     records = _dedupe(records)
     return len(records), merge_write(lake.reference_path("firds_instruments"), FIRDS_SCHEMA, "isin", records)

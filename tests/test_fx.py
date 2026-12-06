@@ -42,3 +42,23 @@ def test_gold_amount_eur_uses_latest_rate_on_or_before_trade(tmp_path):
     assert amounts[100.0] == pytest.approx(100.0)
     eur = lake.connect().execute("SELECT amount_eur FROM insider_transactions WHERE currency = 'EUR'").fetchone()[0]
     assert eur == pytest.approx(100.0)
+
+
+@pytest.mark.parametrize("borrowed", [False, True])
+def test_ecb_closes_only_the_client_created_by_the_refresh(tmp_path, monkeypatch, borrowed):
+    import io
+    import zipfile
+    from types import SimpleNamespace
+
+    from disclosure_atlas.reference import fx
+
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w") as archive:
+        archive.writestr("rates.csv", ECB_SAMPLE)
+    closed = []
+    http = SimpleNamespace(get=lambda url: SimpleNamespace(content=body.getvalue()),
+                           close=lambda: closed.append(True))
+    monkeypatch.setattr(fx, "PoliteClient", lambda: http)
+
+    assert fx.refresh_ecb_rates(Lake(tmp_path), http=http if borrowed else None) == 6
+    assert closed == ([] if borrowed else [True])

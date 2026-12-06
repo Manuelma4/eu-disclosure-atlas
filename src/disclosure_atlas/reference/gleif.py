@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
@@ -62,5 +63,8 @@ def refresh_lei(
     wanted = set(leis) if leis is not None else lake_identifiers(lake, LEI_SQL)
     if not refresh:
         wanted -= cached_keys(path, GLEIF_SCHEMA, "lei")
-    records = fetch_lei_records(wanted, http or PoliteClient()) if wanted else []
+    records = []
+    if wanted:
+        with closing(PoliteClient()) if http is None else nullcontext(http) as client:
+            records = fetch_lei_records(wanted, client)
     return len(records), merge_write(path, GLEIF_SCHEMA, "lei", records)
