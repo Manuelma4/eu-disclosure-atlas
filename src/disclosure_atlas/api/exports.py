@@ -50,12 +50,13 @@ def exports_router(read_model: ReadModel, root: Path) -> APIRouter:
         with lock:
             if not target.exists():
                 folder.mkdir(parents=True, exist_ok=True)
-                tmp = str(target.with_suffix(".tmp")).replace("'", "''")
+                tmp = target.with_suffix(".tmp")
+                sql_path = str(tmp).replace("'", "''")
                 snap.cursor.execute(
-                    f"COPY (SELECT * FROM {dataset.value} ORDER BY {ORDER[dataset]}) TO '{tmp}' "
+                    f"COPY (SELECT * FROM {dataset.value} ORDER BY {ORDER[dataset]}) TO '{sql_path}' "
                     "(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 122880)"
                 )
-                Path(tmp).replace(target)
+                tmp.replace(target)
                 for old in root.iterdir():  # keep only the current snapshot
                     if old.is_dir() and old.name != snap.version:
                         shutil.rmtree(old, ignore_errors=True)

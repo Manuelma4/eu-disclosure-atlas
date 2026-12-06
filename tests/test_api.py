@@ -158,3 +158,15 @@ def test_as_of_time_travel_on_transactions_and_issuers(client, lake):
     assert client.get(f"/v1/insider-transactions/{item}", params={"as_of": pinned}).status_code == 200
     missing = client.get("/v1/insider-transactions", params={"as_of": 10_000})
     assert missing.status_code == 404 and missing.json()["status"] == 404
+
+
+def test_export_writes_and_serves_parquet_in_a_quoted_lake_path(tmp_path):
+    lake = Lake(tmp_path / "Manuel's lake")
+    _load(lake, [fi_row(**{"Publication date": _published(1)})])
+    with TestClient(create_app(str(lake.root))) as client:
+        index = client.get("/v1/exports")
+        assert index.status_code == 200
+        assert {file["rows"] for file in index.json()} == {0, 1}
+        response = client.get("/v1/exports/insider_transactions.parquet", headers={"Range": "bytes=0-3"})
+        assert response.status_code == 206
+        assert response.content == b"PAR1"
