@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
+from http import HTTPStatus
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from ..ml import DISCLAIMER, MODEL_NAME
@@ -72,6 +74,8 @@ class SignalsPage(BaseModel):
 
 
 FEATURE_NAMES = list(SignalFeatures.model_fields)
+SCORE_COLUMNS = [name for name in Signal.model_fields if name != "features"] + FEATURE_NAMES
+REQUIRED_FEATURE_NAMES = ("is_buy", "role_seniority", "n_insiders", "cluster_insiders_30d", "filing_lag_days")
 
 
 def signals_router(lake_root: Path) -> APIRouter:
@@ -93,13 +97,19 @@ def signals_router(lake_root: Path) -> APIRouter:
         The `insider-signal` model (research/signals/MODEL_CARD.md) estimates, for each open-market buy or sell
         event, the probability that the share beats the market over the next 20 sessions. Out of sample it is
         barely better than a coin flip: read `model.metrics` before reading any score. Research output, not
-        investment advice.
+        investment advice. Rows missing a finite required feature are omitted. Missing or non-finite optional
+        features and amounts are returned as null.
         """
         response.headers["Cache-Control"] = SIGNALS_CACHE_CONTROL
         if not scores.exists() or not meta_path.exists():
             return SignalsPage(disclaimer=DISCLAIMER, model=None, scored_at=None, snapshot=None, drift=None, items=[])
-        meta = json.loads(meta_path.read_text())
-        where, params = ["TRUE"], []
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "Signal metadata is unavailable") from error
+        if not isinstance(meta, dict):
+            raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "Signal metadata is unavailable")
+        where, params = ["score BETWEEN 0.0 AND 1.0"], []
         if country:
             where.append(f"country IN ({', '.join('?' * len(country))})")
             params += [c.upper() for c in country]
@@ -115,19 +125,22 @@ def signals_router(lake_root: Path) -> APIRouter:
         if min_score is not None:
             where.append("score >= ?")
             params.append(min_score)
+        where.extend(f"isfinite({name})" for name in REQUIRED_FEATURE_NAMES)
         con = duckdb.connect()
         try:
             result = con.execute(
-                f"SELECT * FROM read_parquet(?) WHERE {' AND '.join(where)} "
+                f"SELECT {', '.join(SCORE_COLUMNS)} FROM read_parquet(?) WHERE {' AND '.join(where)} "
                 "ORDER BY published_at DESC, event_id LIMIT ?",
                 [str(scores), *params, limit],
             )
             columns = [d[0] for d in result.description]
             rows = [dict(zip(columns, row, strict=True)) for row in result.fetchall()]
+        except duckdb.Error as error:
+            raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "Signal scores are unavailable") from error
         finally:
             con.close()
         items = [
-            Signal(**{k: v for k, v in row.items() if k not in FEATURE_NAMES},
+            Signal(**{k: _finite(v) if k == "amount_eur" else v for k, v in row.items() if k not in FEATURE_NAMES},
                    features=SignalFeatures(**{k: _finite(row[k]) for k in FEATURE_NAMES}))
             for row in rows
         ]
@@ -146,4 +159,4 @@ def signals_router(lake_root: Path) -> APIRouter:
 
 
 def _finite(value: Any) -> Any:
-    return None if isinstance(value, float) and value != value else value
+    return None if isinstance(value, float) and not math.isfinite(value) else value
