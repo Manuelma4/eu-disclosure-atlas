@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -72,6 +73,7 @@ class SignalsPage(BaseModel):
 
 
 FEATURE_NAMES = list(SignalFeatures.model_fields)
+REQUIRED_FEATURE_NAMES = ("is_buy", "role_seniority", "n_insiders", "cluster_insiders_30d", "filing_lag_days")
 
 
 def signals_router(lake_root: Path) -> APIRouter:
@@ -93,7 +95,8 @@ def signals_router(lake_root: Path) -> APIRouter:
         The `insider-signal` model (research/signals/MODEL_CARD.md) estimates, for each open-market buy or sell
         event, the probability that the share beats the market over the next 20 sessions. Out of sample it is
         barely better than a coin flip: read `model.metrics` before reading any score. Research output, not
-        investment advice.
+        investment advice. Rows missing a finite required feature are omitted. Missing or non-finite optional
+        features and amounts are returned as null.
         """
         response.headers["Cache-Control"] = SIGNALS_CACHE_CONTROL
         if not scores.exists() or not meta_path.exists():
@@ -115,6 +118,7 @@ def signals_router(lake_root: Path) -> APIRouter:
         if min_score is not None:
             where.append("score >= ?")
             params.append(min_score)
+        where.extend(f"isfinite({name})" for name in REQUIRED_FEATURE_NAMES)
         con = duckdb.connect()
         try:
             result = con.execute(
@@ -127,7 +131,7 @@ def signals_router(lake_root: Path) -> APIRouter:
         finally:
             con.close()
         items = [
-            Signal(**{k: v for k, v in row.items() if k not in FEATURE_NAMES},
+            Signal(**{k: _finite(v) if k == "amount_eur" else v for k, v in row.items() if k not in FEATURE_NAMES},
                    features=SignalFeatures(**{k: _finite(row[k]) for k in FEATURE_NAMES}))
             for row in rows
         ]
@@ -146,4 +150,4 @@ def signals_router(lake_root: Path) -> APIRouter:
 
 
 def _finite(value: Any) -> Any:
-    return None if isinstance(value, float) and value != value else value
+    return None if isinstance(value, float) and not math.isfinite(value) else value

@@ -158,3 +158,37 @@ def test_as_of_time_travel_on_transactions_and_issuers(client, lake):
     assert client.get(f"/v1/insider-transactions/{item}", params={"as_of": pinned}).status_code == 200
     missing = client.get("/v1/insider-transactions", params={"as_of": 10_000})
     assert missing.status_code == 404 and missing.json()["status"] == 404
+
+
+def test_signals_keep_optional_values_json_safe_and_exclude_invalid_required_features(tmp_path):
+    base = {
+        "country": "SE", "isin": "SE0000000001", "issuer_name": "Example Issuer A",
+        "issuer_lei": None, "nature": "buy", "publication_date": date(2026, 9, 1),
+        "amount_eur": 120.0, "n_lines": 1, "is_buy": 1.0, "role_seniority": 0.0, "log_amount_eur": 2.0,
+        "n_insiders": 1.0, "cluster_insiders_30d": 1.0, "filing_lag_days": 1.0,
+        "log_traded_value_60d": 0.0, "momentum_20d": 0.0, "score": 0.25,
+    }
+    lake = Lake(tmp_path / "lake")
+    ml = lake.root / "ml"
+    ml.mkdir(parents=True)
+    rows = [dict(base | changes, event_id=f"feature-{index}",
+                 published_at=datetime(2026, 9, 1, index, tzinfo=UTC))
+            for index, changes in enumerate([
+                {},
+                {"log_amount_eur": float("inf"), "momentum_20d": float("-inf"), "amount_eur": float("nan")},
+                {"filing_lag_days": float("inf")},
+                {"role_seniority": None},
+            ])]
+    pq.write_table(pa.Table.from_pylist(rows), ml / "signals.parquet")
+    (ml / "signals.json").write_text("{}")
+    with TestClient(create_app(str(lake.root))) as client:
+        response = client.get("/v1/signals?limit=2")
+    assert response.status_code == 200
+    repaired, unchanged = response.json()["items"]
+    assert [repaired["event_id"], unchanged["event_id"]] == ["feature-1", "feature-0"]
+    assert repaired["amount_eur"] is None
+    assert repaired["features"]["log_amount_eur"] is None
+    assert repaired["features"]["momentum_20d"] is None
+    assert repaired["features"]["log_traded_value_60d"] == 0.0
+    assert unchanged["amount_eur"] == 120.0
+    assert unchanged["features"]["log_amount_eur"] == 2.0
