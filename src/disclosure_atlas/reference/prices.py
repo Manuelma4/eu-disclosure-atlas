@@ -271,7 +271,11 @@ class PriceStore:
         path = self.path(isin)
         if not path.exists():
             return None
-        table = pq.read_table(path)
+        try:
+            table = pq.read_table(path)
+        except pa.ArrowInvalid:
+            # A damaged cache cannot supply stale prices. Refresh it without deleting the old file first.
+            return None
         meta = {k.decode().removeprefix("atlas."): v.decode() for k, v in (table.schema.metadata or {}).items()}
         listing = (
             Listing(ticker=meta["ticker"], currency=meta.get("currency") or None, exchange=meta.get("exchange") or None)

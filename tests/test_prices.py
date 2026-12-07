@@ -140,3 +140,26 @@ def test_yfinance_resolves_a_swedish_isin(tmp_path):
     history = store.get("SE0000115446", date.today() - timedelta(days=30))  # a large Stockholm-listed issuer
     assert history.listing.ticker.endswith(".ST") and history.listing.currency == "SEK"
     assert len(history.bars) > 10
+
+
+def test_corrupt_price_cache_is_replaced_only_after_successful_refresh(tmp_path):
+    from disclosure_atlas.lake import Lake
+
+    provider = CountingProvider(fail=True)
+    store = PriceStore(Lake(tmp_path), provider)
+    path = store.path(EXAMPLE_ISIN)
+    path.parent.mkdir(parents=True)
+    damaged = b"incomplete Parquet fixture"
+    path.write_bytes(damaged)
+    start = date.today() - timedelta(days=30)
+
+    with pytest.raises(ConnectionError, match="provider down"):
+        store.get(EXAMPLE_ISIN, start)
+    assert path.read_bytes() == damaged
+
+    provider.fail = False
+    result = store.get(EXAMPLE_ISIN, start)
+    assert result.bars
+    assert path.read_bytes().startswith(b"PAR1")
+    assert store.get(EXAMPLE_ISIN, start).bars == result.bars
+    assert provider.calls == 2
