@@ -330,3 +330,24 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+def test_reference_cache_refuses_a_parquet_dataset_directory(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from disclosure_atlas.reference.store import merge_write, read_cache
+
+    schema = pa.schema([("lei", pa.string())])
+    path = tmp_path / "entities.parquet"
+    assert read_cache(path, schema).equals(schema.empty_table())
+    path.mkdir()
+    existing = pa.Table.from_pylist([{"lei": EXAMPLE_LEI}], schema=schema)
+    pq.write_table(existing, path / "part.parquet")
+
+    with pytest.raises(IsADirectoryError):
+        read_cache(path, schema)
+    with pytest.raises(IsADirectoryError):
+        merge_write(path, schema, "lei", [{"lei": OTHER_LEI}])
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["entities.parquet"]
+    assert pq.read_table(path / "part.parquet").equals(existing)

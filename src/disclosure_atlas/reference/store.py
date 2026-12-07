@@ -32,7 +32,13 @@ def lake_identifiers(lake: Lake, sql: str) -> set[str]:
 
 
 def read_cache(path: Path, schema: pa.Schema) -> pa.Table:
-    return pq.read_table(path, schema=schema) if path.exists() else schema.empty_table()
+    # The cache is one atomically replaced file. A directory is not a cache dataset.
+    try:
+        stream = path.open("rb")
+    except FileNotFoundError:
+        return schema.empty_table()
+    with stream:
+        return pq.read_table(stream, schema=schema)
 
 
 def cached_keys(path: Path, schema: pa.Schema, key: str) -> set[str]:
