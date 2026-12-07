@@ -140,3 +140,33 @@ def test_yfinance_resolves_a_swedish_isin(tmp_path):
     history = store.get("SE0000115446", date.today() - timedelta(days=30))  # a large Stockholm-listed issuer
     assert history.listing.ticker.endswith(".ST") and history.listing.currency == "SEK"
     assert len(history.bars) > 10
+
+
+@pytest.mark.parametrize("timestamp", [b"2026-09-01T10:00:00", b"unreadable-time"])
+def test_cache_with_an_unknown_fetch_time_still_supplies_stale_bars(tmp_path, timestamp):
+    import pyarrow.parquet as pq
+
+    from disclosure_atlas.lake import Lake
+
+    provider = CountingProvider()
+    store = PriceStore(Lake(tmp_path), provider)
+    start = date.today() - timedelta(days=30)
+    before = store.get(EXAMPLE_ISIN, start)
+    assert before.bars
+    path = store.path(EXAMPLE_ISIN)
+    table = pq.read_table(path)
+    metadata = dict(table.schema.metadata)
+    metadata[b"atlas.fetched_at"] = timestamp
+    pq.write_table(table.replace_schema_metadata(metadata), path)
+    stale_bytes = path.read_bytes()
+
+    provider.fail = True
+    stale = store.get(EXAMPLE_ISIN, start)
+    assert stale.bars == before.bars and stale.fetched_at is None
+    assert path.read_bytes() == stale_bytes
+
+    provider.fail = False
+    refreshed = store.get(EXAMPLE_ISIN, start)
+    assert refreshed.bars == before.bars and refreshed.fetched_at is not None
+    assert refreshed.fetched_at.utcoffset() == timedelta(0)
+    assert provider.calls == 3

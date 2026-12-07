@@ -278,11 +278,16 @@ class PriceStore:
             if meta.get("ticker")
             else None
         )
-        fetched = meta.get("fetched_at")
+        try:
+            fetched_at = datetime.fromisoformat(meta["fetched_at"]) if meta.get("fetched_at") else None
+        except ValueError:
+            fetched_at = None
+        if fetched_at is not None and fetched_at.utcoffset() is None:
+            fetched_at = None
         return PriceHistory(
             isin=isin,
             listing=listing,
             provider=meta.get("provider", self.provider.name),
-            fetched_at=datetime.fromisoformat(fetched) if fetched else None,
+            fetched_at=fetched_at,
             bars=[Bar(**row) for row in table.to_pylist()],
         )
