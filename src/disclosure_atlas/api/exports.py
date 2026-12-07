@@ -11,6 +11,7 @@ import threading
 from enum import StrEnum
 from http import HTTPStatus
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -50,12 +51,14 @@ def exports_router(read_model: ReadModel, root: Path) -> APIRouter:
         with lock:
             if not target.exists():
                 folder.mkdir(parents=True, exist_ok=True)
-                tmp = str(target.with_suffix(".tmp")).replace("'", "''")
-                snap.cursor.execute(
-                    f"COPY (SELECT * FROM {dataset.value} ORDER BY {ORDER[dataset]}) TO '{tmp}' "
-                    "(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 122880)"
-                )
-                Path(tmp).replace(target)
+                with TemporaryDirectory(dir=folder, prefix=".export-") as directory:
+                    staged = Path(directory) / target.name
+                    sql_path = str(staged).replace("'", "''")
+                    snap.cursor.execute(
+                        f"COPY (SELECT * FROM {dataset.value} ORDER BY {ORDER[dataset]}) TO '{sql_path}' "
+                        "(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 122880)"
+                    )
+                    staged.replace(target)
                 for old in root.iterdir():  # keep only the current snapshot
                     if old.is_dir() and old.name != snap.version:
                         shutil.rmtree(old, ignore_errors=True)

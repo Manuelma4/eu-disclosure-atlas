@@ -140,3 +140,50 @@ def test_yfinance_resolves_a_swedish_isin(tmp_path):
     history = store.get("SE0000115446", date.today() - timedelta(days=30))  # a large Stockholm-listed issuer
     assert history.listing.ticker.endswith(".ST") and history.listing.currency == "SEK"
     assert len(history.bars) > 10
+
+
+def test_failed_parquet_export_removes_only_its_staged_file(tmp_path):
+    import re
+    from contextlib import contextmanager
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+
+    from disclosure_atlas.api.exports import exports_router
+
+    root = tmp_path / "exports"
+    preserved = root / "synthetic" / "other.json"
+    preserved.parent.mkdir(parents=True)
+    preserved.write_text("untouched", encoding="utf-8")
+
+    attempted = []
+
+    class PartialExport:
+        version = "synthetic"
+
+        @property
+        def cursor(self):
+            return self
+
+        def one(self, _query):
+            return {"n": 0}
+
+        def execute(self, query):
+            destination = Path(re.search(r" TO '([^']+)'", query)[1])
+            attempted.append(destination)
+            destination.write_bytes(b"partial Parquet")
+            raise OSError("fixture disk error")
+
+    @contextmanager
+    def snapshot():
+        yield PartialExport()
+
+    app = FastAPI()
+    app.include_router(exports_router(SimpleNamespace(snapshot=snapshot), root))
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/v1/exports/insider_transactions.parquet")
+    assert response.status_code == 500
+    assert len(attempted) == 1 and not attempted[0].exists()
+    assert list(preserved.parent.iterdir()) == [preserved]
+    assert preserved.read_text(encoding="utf-8") == "untouched"
