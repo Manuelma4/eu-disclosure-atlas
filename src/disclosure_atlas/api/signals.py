@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from http import HTTPStatus
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from ..ml import DISCLAIMER, MODEL_NAME
@@ -72,6 +73,7 @@ class SignalsPage(BaseModel):
 
 
 FEATURE_NAMES = list(SignalFeatures.model_fields)
+SCORE_COLUMNS = [name for name in Signal.model_fields if name != "features"] + FEATURE_NAMES
 
 
 def signals_router(lake_root: Path) -> APIRouter:
@@ -98,7 +100,12 @@ def signals_router(lake_root: Path) -> APIRouter:
         response.headers["Cache-Control"] = SIGNALS_CACHE_CONTROL
         if not scores.exists() or not meta_path.exists():
             return SignalsPage(disclaimer=DISCLAIMER, model=None, scored_at=None, snapshot=None, drift=None, items=[])
-        meta = json.loads(meta_path.read_text())
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "Signal metadata is unavailable") from error
+        if not isinstance(meta, dict):
+            raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "Signal metadata is unavailable")
         where, params = ["TRUE"], []
         if country:
             where.append(f"country IN ({', '.join('?' * len(country))})")
@@ -118,12 +125,14 @@ def signals_router(lake_root: Path) -> APIRouter:
         con = duckdb.connect()
         try:
             result = con.execute(
-                f"SELECT * FROM read_parquet(?) WHERE {' AND '.join(where)} "
+                f"SELECT {', '.join(SCORE_COLUMNS)} FROM read_parquet(?) WHERE {' AND '.join(where)} "
                 "ORDER BY published_at DESC, event_id LIMIT ?",
                 [str(scores), *params, limit],
             )
             columns = [d[0] for d in result.description]
             rows = [dict(zip(columns, row, strict=True)) for row in result.fetchall()]
+        except duckdb.Error as error:
+            raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, "Signal scores are unavailable") from error
         finally:
             con.close()
         items = [

@@ -158,3 +158,29 @@ def test_as_of_time_travel_on_transactions_and_issuers(client, lake):
     assert client.get(f"/v1/insider-transactions/{item}", params={"as_of": pinned}).status_code == 200
     missing = client.get("/v1/insider-transactions", params={"as_of": 10_000})
     assert missing.status_code == 404 and missing.json()["status"] == 404
+
+
+@pytest.mark.parametrize("damage", ["invalid JSON", "wrong metadata shape", "missing feature"])
+def test_signals_report_broken_artifacts_as_unavailable(tmp_path, damage):
+    lake = Lake(tmp_path / "lake")
+    ml = lake.root / "ml"
+    ml.mkdir(parents=True)
+    fields = {
+        "event_id": ["example"], "country": ["SE"], "isin": ["SE0000000001"], "issuer_name": ["Example"],
+        "issuer_lei": [None], "nature": ["buy"], "publication_date": [date(2026, 9, 1)],
+        "published_at": [datetime(2026, 9, 1, tzinfo=UTC)], "amount_eur": [120.0], "n_lines": [1],
+        "score": [0.25], "is_buy": [1], "role_seniority": [0], "n_insiders": [1.0], "cluster_insiders_30d": [1],
+        "filing_lag_days": [1.0], "log_amount_eur": [2.0], "log_traded_value_60d": [None], "momentum_20d": [0.0],
+    }
+    meta = {"invalid JSON": "{broken", "wrong metadata shape": "[]"}.get(damage, "{}")
+    (ml / "signals.json").write_text(meta, encoding="utf-8")
+    pq.write_table(pa.table(fields), ml / "signals.parquet")
+    with TestClient(create_app(str(lake.root)), raise_server_exceptions=False) as client:
+        valid = client.get("/v1/signals")
+        if damage == "missing feature":
+            assert valid.status_code == 200 and len(valid.json()["items"]) == 1
+            del fields["log_amount_eur"]
+            pq.write_table(pa.table(fields), ml / "signals.parquet")
+        response = client.get("/v1/signals")
+    assert response.status_code == 503
+    assert response.json()["detail"] in ("Signal metadata is unavailable", "Signal scores are unavailable")
