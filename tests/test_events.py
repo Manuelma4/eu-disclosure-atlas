@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 
+import duckdb
 import httpx
 import pytest
 from conftest import EXAMPLE_LEI, fi_doc, fi_row
@@ -158,3 +159,31 @@ def test_watch_once_publishes_after_ingest(tmp_path, monkeypatch, capsys):
     assert main(["--lake", str(tmp_path / "lake"), "watch", "se_fi_pdmr", "--once"]) == 0
     assert len(bus.on(FILING_PUBLISHED.topic)) == 2  # empty lake at start: everything ingested is new
     assert "published 2 filings" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fail_on_flush", [False, True])
+def test_filing_publisher_closes_its_read_connections(lake, monkeypatch, fail_on_flush):
+    connect = lake.connect
+    opened = []
+
+    def track_connection():
+        connection = connect()
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(lake, "connect", track_connection)
+    publisher = ChangeFeedPublisher(lake, FakeBus(fail_on_flush=fail_on_flush))
+    try:
+        if fail_on_flush:
+            with pytest.raises(DeliveryError):
+                publisher.publish(backfill=True)
+            assert publisher.load_checkpoint() is None
+        else:
+            assert publisher.publish().filings == 0
+        assert len(opened) == (1 if fail_on_flush else 2)
+        for connection in opened:
+            with pytest.raises(duckdb.ConnectionException, match="closed"):
+                connection.execute("SELECT 1")
+    finally:
+        for connection in opened:
+            connection.close()

@@ -9,6 +9,7 @@ event id is the record id, so consumers deduplicate.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,11 +75,11 @@ class ChangeFeedPublisher:
         Use `backfill=True` on `publish` to replay everything instead."""
         if (existing := self.load_checkpoint()) is not None:
             return existing
-        con = self.lake.connect()
-        row = con.execute(
-            "SELECT first_seen_at, record_id FROM insider_transactions "
-            "ORDER BY first_seen_at DESC, record_id DESC LIMIT 1"
-        ).fetchone()
+        with closing(self.lake.connect()) as con:
+            row = con.execute(
+                "SELECT first_seen_at, record_id FROM insider_transactions "
+                "ORDER BY first_seen_at DESC, record_id DESC LIMIT 1"
+            ).fetchone()
         checkpoint = Checkpoint(position=stream_id(row[0], row[1]) if row else None, snapshot=self.lake.version())
         self.save_checkpoint(checkpoint)
         return checkpoint
@@ -101,21 +102,21 @@ class ChangeFeedPublisher:
         checkpoint = (self.load_checkpoint() or Checkpoint()) if backfill else self.start_at_end()
         previous_snapshot = checkpoint.snapshot
         snapshot = self.lake.version()
-        con = self.lake.connect()
         total = 0
-        while rows := self._page(con, checkpoint.position):
-            for row in rows:
-                event = FilingPublished(**row)
-                self.bus.produce(
-                    FILING_PUBLISHED.topic,
-                    key=(event.issuer_lei or event.id).encode(),
-                    value=event.model_dump_json().encode(),
-                    headers=headers(FILING_PUBLISHED, event.id, event.first_seen_at, subject=event.issuer_lei),
-                )
-            self.bus.flush()  # acknowledged by the broker before the checkpoint moves
-            checkpoint.position = stream_id(rows[-1]["first_seen_at"], rows[-1]["id"])
-            self.save_checkpoint(checkpoint)
-            total += len(rows)
+        with closing(self.lake.connect()) as con:
+            while rows := self._page(con, checkpoint.position):
+                for row in rows:
+                    event = FilingPublished(**row)
+                    self.bus.produce(
+                        FILING_PUBLISHED.topic,
+                        key=(event.issuer_lei or event.id).encode(),
+                        value=event.model_dump_json().encode(),
+                        headers=headers(FILING_PUBLISHED, event.id, event.first_seen_at, subject=event.issuer_lei),
+                    )
+                self.bus.flush()  # acknowledged by the broker before the checkpoint moves
+                checkpoint.position = stream_id(rows[-1]["first_seen_at"], rows[-1]["id"])
+                self.save_checkpoint(checkpoint)
+                total += len(rows)
 
         committed = SnapshotCommitted(
             dataset=Dataset.INSIDER_TRANSACTIONS.value,
