@@ -9,6 +9,7 @@ event id is the record id, so consumers deduplicate.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -148,5 +149,6 @@ def from_env(lake: Lake, environ: dict[str, str]) -> ChangeFeedPublisher | None:
     if registry_url := environ.get("ATLAS_SCHEMA_REGISTRY_URL"):
         from .registry import SchemaRegistry
 
-        SchemaRegistry(registry_url).register_all()
+        with closing(SchemaRegistry(registry_url)) as registry:
+            registry.register_all()
     return ChangeFeedPublisher(lake, KafkaBus(bootstrap))
