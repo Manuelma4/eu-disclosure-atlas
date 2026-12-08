@@ -271,18 +271,34 @@ class PriceStore:
         path = self.path(isin)
         if not path.exists():
             return None
-        table = pq.read_table(path)
-        meta = {k.decode().removeprefix("atlas."): v.decode() for k, v in (table.schema.metadata or {}).items()}
+        try:
+            table = pq.read_table(path)
+        except pa.ArrowInvalid:
+            # A damaged cache cannot supply stale prices. Refresh it without deleting the old file first.
+            return None
+        fields = {b"ticker", b"currency", b"exchange", b"provider"}
+        meta = {}
+        fetched_at = None
+        for key, value in (table.schema.metadata or {}).items():
+            field = key.removeprefix(b"atlas.")
+            if field == b"fetched_at":
+                try:
+                    fetched_at = datetime.fromisoformat(value.decode("utf-8"))
+                except ValueError:
+                    fetched_at = None
+            elif field in fields:
+                meta[field.decode("ascii")] = value.decode("utf-8")
         listing = (
             Listing(ticker=meta["ticker"], currency=meta.get("currency") or None, exchange=meta.get("exchange") or None)
             if meta.get("ticker")
             else None
         )
-        fetched = meta.get("fetched_at")
+        if fetched_at is not None and fetched_at.utcoffset() is None:
+            fetched_at = None
         return PriceHistory(
             isin=isin,
             listing=listing,
             provider=meta.get("provider", self.provider.name),
-            fetched_at=datetime.fromisoformat(fetched) if fetched else None,
+            fetched_at=fetched_at,
             bars=[Bar(**row) for row in table.to_pylist()],
         )
