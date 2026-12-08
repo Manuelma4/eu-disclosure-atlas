@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 
+import duckdb
 import httpx
 import pytest
 from conftest import EXAMPLE_LEI, fi_doc, fi_row
@@ -13,7 +14,7 @@ from disclosure_atlas.connectors.base import ParseContext
 from disclosure_atlas.connectors.se_fi_pdmr import SwedenFIPDMR
 from disclosure_atlas.events.bus import DeliveryError
 from disclosure_atlas.events.contracts import EVENT_TYPES, FILING_PUBLISHED, SNAPSHOT_COMMITTED, stale_contracts
-from disclosure_atlas.events.publisher import ChangeFeedPublisher, parse_stream_id
+from disclosure_atlas.events.publisher import ChangeFeedPublisher, from_env, parse_stream_id
 from disclosure_atlas.events.registry import SchemaRegistry
 from disclosure_atlas.lake import Lake
 from disclosure_atlas.models import Dataset
@@ -130,8 +131,11 @@ def test_schema_registry_sets_backward_compatibility_and_registers():
             return httpx.Response(200, json={"id": len(calls)})
         return httpx.Response(200, json={"compatibility": "BACKWARD"})
 
-    registry = SchemaRegistry("http://registry:8081/", httpx.Client(transport=httpx.MockTransport(handler)))
-    ids = registry.register_all()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        registry = SchemaRegistry("http://registry:8081/", client)
+        ids = registry.register_all()
+        registry.close()
+        assert not client.is_closed
     assert set(ids) == {e.subject for e in EVENT_TYPES}
     assert ("PUT", "/config/atlas.filings.v1-value", {"compatibility": "BACKWARD"}) in calls
     post = next(c for c in calls if c[0] == "POST")
@@ -158,3 +162,86 @@ def test_watch_once_publishes_after_ingest(tmp_path, monkeypatch, capsys):
     assert main(["--lake", str(tmp_path / "lake"), "watch", "se_fi_pdmr", "--once"]) == 0
     assert len(bus.on(FILING_PUBLISHED.topic)) == 2  # empty lake at start: everything ingested is new
     assert "published 2 filings" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("registration_status", [200, 409])
+def test_publisher_setup_closes_its_registry_client(lake, monkeypatch, registration_status):
+    def respond(request):
+        status = 200 if request.method == "PUT" else registration_status
+        return httpx.Response(status, json={"id": 1})
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    bus = FakeBus()
+    monkeypatch.setattr("disclosure_atlas.events.registry.httpx.Client", lambda **_: client)
+    monkeypatch.setattr("disclosure_atlas.events.bus.KafkaBus", lambda _bootstrap: bus)
+    config = {"ATLAS_KAFKA_BOOTSTRAP": "offline", "ATLAS_SCHEMA_REGISTRY_URL": "https://registry.test"}
+    try:
+        if registration_status == 409:
+            with pytest.raises(RuntimeError, match="BACKWARD"):
+                from_env(lake, config)
+        else:
+            assert from_env(lake, config).bus is bus
+        assert client.is_closed
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("fail_on_flush", [False, True])
+def test_filing_publisher_closes_its_read_connections(lake, monkeypatch, fail_on_flush):
+    connect = lake.connect
+    opened = []
+
+    def track_connection():
+        connection = connect()
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(lake, "connect", track_connection)
+    publisher = ChangeFeedPublisher(lake, FakeBus(fail_on_flush=fail_on_flush))
+    try:
+        if fail_on_flush:
+            with pytest.raises(DeliveryError):
+                publisher.publish(backfill=True)
+            assert publisher.load_checkpoint() is None
+        else:
+            assert publisher.publish().filings == 0
+        assert len(opened) == (1 if fail_on_flush else 2)
+        for connection in opened:
+            with pytest.raises(duckdb.ConnectionException, match="closed"):
+                connection.execute("SELECT 1")
+    finally:
+        for connection in opened:
+            connection.close()
+
+
+def test_event_setup_and_delivery_release_each_owned_client_on_the_same_run(lake, monkeypatch):
+    registry = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"id": 1})))
+    bus = FakeBus()
+    connect = lake.connect
+    opened = []
+
+    def broker(_bootstrap):
+        assert registry.is_closed
+        return bus
+
+    def read_connection():
+        connection = connect()
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr("disclosure_atlas.events.registry.httpx.Client", lambda **_: registry)
+    monkeypatch.setattr("disclosure_atlas.events.bus.KafkaBus", broker)
+    monkeypatch.setattr(lake, "connect", read_connection)
+    config = {"ATLAS_KAFKA_BOOTSTRAP": "offline", "ATLAS_SCHEMA_REGISTRY_URL": "https://registry.test"}
+    try:
+        publisher = from_env(lake, config)
+        result = publisher.publish(backfill=True)
+        assert result.filings == 1 and publisher.load_checkpoint().position == result.checkpoint
+        assert len(bus.on(FILING_PUBLISHED.topic)) == len(bus.on(SNAPSHOT_COMMITTED.topic)) == 1
+        assert len(opened) == 1
+        with pytest.raises(duckdb.ConnectionException, match="closed"):
+            opened[0].execute("SELECT 1")
+    finally:
+        for connection in opened:
+            connection.close()
+        registry.close()
