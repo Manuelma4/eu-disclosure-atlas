@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pyarrow.parquet as pq
 import pytest
 from conftest import EXAMPLE_ISIN, EXAMPLE_LEI, fi_doc, fi_row, make_isin, make_lei
 from fastapi.testclient import TestClient
@@ -330,3 +331,17 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+def test_firds_refresh_normalizes_explicit_ids_before_filtering(lake):
+    http = FakeHttp()
+    supplied = iter((f" {EXAMPLE_ISIN.lower()} ", EXAMPLE_ISIN.lower(), " "))
+    assert firds.refresh_firds(lake, supplied, http=http) == (1, 1)
+    cached = pq.read_table(lake.reference_path("firds_instruments"))
+    assert cached.column("isin").to_pylist() == [EXAMPLE_ISIN]
+
+
+def test_blank_firds_selection_does_not_fetch_a_catalog(lake):
+    http = FakeHttp()
+    assert firds.refresh_firds(lake, ["", " \t"], http=http) == (0, 0)
+    assert http.calls == []

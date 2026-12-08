@@ -113,10 +113,15 @@ def refresh_firds(
     lake: Lake, isins: Iterable[str] | None = None, *, keep_all: bool = False, http: PoliteClient | None = None
 ) -> tuple[int, int]:
     """Read the latest weekly equity files and cache the lake's ISINs (or ``isins``). Returns (found, total)."""
-    http = http or PoliteClient()
-    wanted = None if keep_all else (set(isins) if isins is not None else lake_identifiers(lake, ISIN_SQL))
+    if keep_all:
+        wanted = None
+    elif isins is None:
+        wanted = lake_identifiers(lake, ISIN_SQL)
+    else:
+        wanted = {value.upper() for value in map(str.strip, isins) if value}
     if wanted is not None and not wanted:
         return 0, merge_write(lake.reference_path("firds_instruments"), FIRDS_SCHEMA, "isin", [])
+    http = http or PoliteClient()
     file_date, links = latest_full_files(http)
     records: list[dict[str, Any]] = []
     for link in links:
