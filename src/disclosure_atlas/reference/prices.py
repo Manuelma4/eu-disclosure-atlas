@@ -272,7 +272,12 @@ class PriceStore:
         if not path.exists():
             return None
         table = pq.read_table(path)
-        meta = {k.decode().removeprefix("atlas."): v.decode() for k, v in (table.schema.metadata or {}).items()}
+        fields = {b"ticker", b"currency", b"exchange", b"fetched_at", b"provider"}
+        meta = {}
+        for key, value in (table.schema.metadata or {}).items():
+            field = key.removeprefix(b"atlas.")
+            if field in fields:
+                meta[field.decode("ascii")] = value.decode("utf-8")
         listing = (
             Listing(ticker=meta["ticker"], currency=meta.get("currency") or None, exchange=meta.get("exchange") or None)
             if meta.get("ticker")

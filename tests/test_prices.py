@@ -140,3 +140,27 @@ def test_yfinance_resolves_a_swedish_isin(tmp_path):
     history = store.get("SE0000115446", date.today() - timedelta(days=30))  # a large Stockholm-listed issuer
     assert history.listing.ticker.endswith(".ST") and history.listing.currency == "SEK"
     assert len(history.bars) > 10
+
+
+def test_price_cache_ignores_unrelated_binary_parquet_metadata(tmp_path):
+    import pyarrow.parquet as pq
+
+    from disclosure_atlas.lake import Lake
+
+    provider = CountingProvider()
+    store = PriceStore(Lake(tmp_path), provider)
+    start = date.today() - timedelta(days=30)
+    original = store.get(EXAMPLE_ISIN, start)
+    path = store.path(EXAMPLE_ISIN)
+    table = pq.read_table(path)
+    metadata = dict(table.schema.metadata)
+    metadata[b"foreign.\xff"] = b"\x00\xff"
+    metadata[b"atlas.unused"] = b"\xff"
+    pq.write_table(table.replace_schema_metadata(metadata), path)
+    stored = path.read_bytes()
+
+    restored = store.get(EXAMPLE_ISIN, start)
+
+    assert restored == original
+    assert path.read_bytes() == stored
+    assert provider.calls == 1
