@@ -9,9 +9,11 @@ the payload. Payload schemas are generated from the Pydantic models below and co
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -81,13 +83,52 @@ def render(event: EventType) -> str:
 
 
 def write_contracts(out_dir: Path | str) -> list[Path]:
+    """Stage both schemas, replace each file, and restore earlier files on I/O errors.
+
+    Replacements are sequential. A reader or process interruption can see a
+    mixed generation while both files are being installed. If restoration fails,
+    the error reports the directory containing the remaining recovery copies.
+    """
     out = Path(out_dir)
+    paths = [out / f"{event.name}.json" for event in EVENT_TYPES]
+    for path in paths:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise OSError(f"expected a regular contract file at {path}")
     out.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for event in EVENT_TYPES:
-        path = out / f"{event.name}.json"
-        path.write_text(render(event), encoding="utf-8")
-        paths.append(path)
+    stage = Path(mkdtemp(dir=out, prefix=".contracts-"))
+    retain_stage = False
+    try:
+        originals = stage / "originals"
+        originals.mkdir()
+        for event, path in zip(EVENT_TYPES, paths, strict=True):
+            (stage / path.name).write_text(render(event), encoding="utf-8")
+            if path.exists():
+                shutil.copy2(path, originals / path.name)
+        promoted = []
+        try:
+            for path in paths:
+                (stage / path.name).replace(path)
+                promoted.append(path)
+        except OSError as write_error:
+            failed = []
+            for path in reversed(promoted):
+                backup = originals / path.name
+                try:
+                    if backup.exists():
+                        backup.replace(path)
+                    else:
+                        path.unlink()
+                except OSError as error:
+                    failed.append(f"{path}: {error}")
+            if failed:
+                retain_stage = True
+                raise OSError(
+                    f"{write_error}; could not restore {', '.join(failed)}; recovery copies remain in {stage}"
+                ) from write_error
+            raise
+    finally:
+        if not retain_stage:
+            shutil.rmtree(stage)
     return paths
 
 
