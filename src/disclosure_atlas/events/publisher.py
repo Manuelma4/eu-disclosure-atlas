@@ -9,9 +9,10 @@ event id is the record id, so consumers deduplicate.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from ..api.schemas import TX_COLUMNS
@@ -64,10 +65,13 @@ class ChangeFeedPublisher:
 
     def save_checkpoint(self, checkpoint: Checkpoint) -> None:
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        checkpoint.updated_at = datetime.now(UTC).isoformat()
-        tmp = self.checkpoint_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(checkpoint.__dict__, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(self.checkpoint_path)  # atomic: a crash leaves the old or the new checkpoint, never half
+        updated_at = datetime.now(UTC).isoformat()
+        payload = {**asdict(checkpoint), "updated_at": updated_at}
+        with TemporaryDirectory(dir=self.checkpoint_path.parent, prefix=".checkpoint-") as directory:
+            staged = Path(directory) / self.checkpoint_path.name
+            staged.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            staged.replace(self.checkpoint_path)
+        checkpoint.updated_at = updated_at
 
     def start_at_end(self) -> Checkpoint:
         """Initialise a missing checkpoint at the newest gold row, so history is not re-published.

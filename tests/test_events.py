@@ -158,3 +158,35 @@ def test_watch_once_publishes_after_ingest(tmp_path, monkeypatch, capsys):
     assert main(["--lake", str(tmp_path / "lake"), "watch", "se_fi_pdmr", "--once"]) == 0
     assert len(bus.on(FILING_PUBLISHED.topic)) == 2  # empty lake at start: everything ingested is new
     assert "published 2 filings" in capsys.readouterr().out
+
+
+def test_checkpoint_write_failure_preserves_previous_position_and_other_files(lake, monkeypatch):
+    from pathlib import Path
+
+    from disclosure_atlas.events.publisher import Checkpoint
+
+    checkpoint_path = lake.root / "events" / "checkpoint.json"
+    publisher = ChangeFeedPublisher(lake, FakeBus(), checkpoint_path)
+    publisher.save_checkpoint(Checkpoint(position="previous"))
+    old_bytes = checkpoint_path.read_bytes()
+    sibling = checkpoint_path.with_suffix(".tmp")
+    sibling.write_text("unrelated output", encoding="utf-8")
+    replacement = Checkpoint(position="new position")
+
+    def fail_before_install(path, target):
+        assert path.is_file() and target == checkpoint_path
+        raise OSError("fixture replace failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_before_install)
+        with pytest.raises(OSError, match="fixture replace failure"):
+            publisher.save_checkpoint(replacement)
+    assert checkpoint_path.read_bytes() == old_bytes
+    assert sibling.read_text(encoding="utf-8") == "unrelated output"
+    assert set(checkpoint_path.parent.iterdir()) == {checkpoint_path, sibling}
+    assert replacement.updated_at is None
+
+    publisher.save_checkpoint(replacement)
+    assert publisher.load_checkpoint() == replacement
+    assert replacement.updated_at is not None
+    assert sibling.read_text(encoding="utf-8") == "unrelated output"
