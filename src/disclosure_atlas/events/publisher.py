@@ -9,9 +9,11 @@ event id is the record id, so consumers deduplicate.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from contextlib import closing
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from ..api.schemas import TX_COLUMNS
@@ -64,21 +66,24 @@ class ChangeFeedPublisher:
 
     def save_checkpoint(self, checkpoint: Checkpoint) -> None:
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        checkpoint.updated_at = datetime.now(UTC).isoformat()
-        tmp = self.checkpoint_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(checkpoint.__dict__, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(self.checkpoint_path)  # atomic: a crash leaves the old or the new checkpoint, never half
+        updated_at = datetime.now(UTC).isoformat()
+        payload = {**asdict(checkpoint), "updated_at": updated_at}
+        with TemporaryDirectory(dir=self.checkpoint_path.parent, prefix=".checkpoint-") as directory:
+            staged = Path(directory) / self.checkpoint_path.name
+            staged.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            staged.replace(self.checkpoint_path)
+        checkpoint.updated_at = updated_at
 
     def start_at_end(self) -> Checkpoint:
         """Initialise a missing checkpoint at the newest gold row, so history is not re-published.
         Use `backfill=True` on `publish` to replay everything instead."""
         if (existing := self.load_checkpoint()) is not None:
             return existing
-        con = self.lake.connect()
-        row = con.execute(
-            "SELECT first_seen_at, record_id FROM insider_transactions "
-            "ORDER BY first_seen_at DESC, record_id DESC LIMIT 1"
-        ).fetchone()
+        with closing(self.lake.connect()) as con:
+            row = con.execute(
+                "SELECT first_seen_at, record_id FROM insider_transactions "
+                "ORDER BY first_seen_at DESC, record_id DESC LIMIT 1"
+            ).fetchone()
         checkpoint = Checkpoint(position=stream_id(row[0], row[1]) if row else None, snapshot=self.lake.version())
         self.save_checkpoint(checkpoint)
         return checkpoint
@@ -101,21 +106,21 @@ class ChangeFeedPublisher:
         checkpoint = (self.load_checkpoint() or Checkpoint()) if backfill else self.start_at_end()
         previous_snapshot = checkpoint.snapshot
         snapshot = self.lake.version()
-        con = self.lake.connect()
         total = 0
-        while rows := self._page(con, checkpoint.position):
-            for row in rows:
-                event = FilingPublished(**row)
-                self.bus.produce(
-                    FILING_PUBLISHED.topic,
-                    key=(event.issuer_lei or event.id).encode(),
-                    value=event.model_dump_json().encode(),
-                    headers=headers(FILING_PUBLISHED, event.id, event.first_seen_at, subject=event.issuer_lei),
-                )
-            self.bus.flush()  # acknowledged by the broker before the checkpoint moves
-            checkpoint.position = stream_id(rows[-1]["first_seen_at"], rows[-1]["id"])
-            self.save_checkpoint(checkpoint)
-            total += len(rows)
+        with closing(self.lake.connect()) as con:
+            while rows := self._page(con, checkpoint.position):
+                for row in rows:
+                    event = FilingPublished(**row)
+                    self.bus.produce(
+                        FILING_PUBLISHED.topic,
+                        key=(event.issuer_lei or event.id).encode(),
+                        value=event.model_dump_json().encode(),
+                        headers=headers(FILING_PUBLISHED, event.id, event.first_seen_at, subject=event.issuer_lei),
+                    )
+                self.bus.flush()  # acknowledged by the broker before the checkpoint moves
+                checkpoint.position = stream_id(rows[-1]["first_seen_at"], rows[-1]["id"])
+                self.save_checkpoint(checkpoint)
+                total += len(rows)
 
         committed = SnapshotCommitted(
             dataset=Dataset.INSIDER_TRANSACTIONS.value,
@@ -148,5 +153,6 @@ def from_env(lake: Lake, environ: dict[str, str]) -> ChangeFeedPublisher | None:
     if registry_url := environ.get("ATLAS_SCHEMA_REGISTRY_URL"):
         from .registry import SchemaRegistry
 
-        SchemaRegistry(registry_url).register_all()
+        with closing(SchemaRegistry(registry_url)) as registry:
+            registry.register_all()
     return ChangeFeedPublisher(lake, KafkaBus(bootstrap))
