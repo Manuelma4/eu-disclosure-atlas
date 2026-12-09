@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pyarrow.parquet as pq
 import pytest
 from conftest import EXAMPLE_ISIN, EXAMPLE_LEI, fi_doc, fi_row, make_isin, make_lei
 from fastapi.testclient import TestClient
@@ -330,3 +331,132 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+def test_full_file_catalog_refuses_a_truncated_response():
+    class PartialHttp(FakeHttp):
+        def get(self, url, params=None):
+            response = super().get(url, params)
+            payload = response.json()
+            payload['response']['numFound'] = len(payload['response']['docs']) + 1
+            return Response(payload)
+
+    with pytest.raises(ValueError, match='Incomplete FIRDS file catalog'):
+        firds.latest_full_files(PartialHttp(), date(2026, 10, 20))
+
+
+def test_firds_refresh_normalizes_explicit_ids_before_filtering(lake):
+    http = FakeHttp()
+    supplied = iter((f" {EXAMPLE_ISIN.lower()} ", EXAMPLE_ISIN.lower(), " "))
+    assert firds.refresh_firds(lake, supplied, http=http) == (1, 1)
+    cached = pq.read_table(lake.reference_path("firds_instruments"))
+    assert cached.column("isin").to_pylist() == [EXAMPLE_ISIN]
+
+
+def test_blank_firds_selection_does_not_fetch_a_catalog(lake):
+    http = FakeHttp()
+    assert firds.refresh_firds(lake, ["", " \t"], http=http) == (0, 0)
+    assert http.calls == []
+
+
+@pytest.mark.parametrize("issue", ["catalog", "archive"])
+def test_firds_failed_refresh_preserves_cache_until_retry(lake, issue):
+    assert firds.refresh_firds(lake, [EXAMPLE_ISIN], http=FakeHttp()) == (1, 1)
+    path = lake.reference_path("firds_instruments")
+    before = path.read_bytes()
+    second = "https://firds.test/E_second.zip"
+
+    class RevisedFiles(FakeHttp):
+        def __init__(self, fail):
+            super().__init__()
+            self.fail = fail
+
+        def get(self, url, params=None):
+            if url == firds.FILES_URL:
+                self.calls.append((url, params, None))
+                docs = [
+                    {"file_type": "FULINS", "file_name": "FULINS_E_20261017_01of02.zip",
+                     "publication_date": "2026-10-17T00:00:00Z", "download_link": "https://firds.test/E_17.zip"},
+                    {"file_type": "FULINS", "file_name": "FULINS_E_20261017_02of02.zip",
+                     "publication_date": "2026-10-17T00:00:00Z", "download_link": second},
+                ]
+                return Response({"response": {"docs": docs, "numFound": 2 + (self.fail == "catalog")}})
+            if url == second:
+                self.calls.append((url, params, None))
+                return Response(content=b"incomplete download" if self.fail == "archive" else
+                                zipped("second.xml", firds_xml(EXAMPLE_OPTION)))
+            return super().get(url, params)
+
+    wanted = [f" {EXAMPLE_ISIN.lower()} ", " "]
+    broken = RevisedFiles(issue)
+    error, message = ((ValueError, "Incomplete FIRDS file catalog") if issue == "catalog"
+                      else (zipfile.BadZipFile, "File is not a zip file"))
+    with pytest.raises(error, match=message):
+        firds.refresh_firds(lake, wanted, http=broken)
+    assert path.read_bytes() == before
+    expected_calls = [firds.FILES_URL]
+    if issue == "archive":
+        expected_calls.extend(["https://firds.test/E_17.zip", second])
+    assert [url for url, _, _ in broken.calls] == expected_calls
+    assert firds.refresh_firds(lake, wanted, http=RevisedFiles(None)) == (1, 1)
+    assert pq.read_table(path).column("isin").to_pylist() == [EXAMPLE_ISIN]
+
+
+def test_reference_parquet_failure_preserves_cache_and_unrelated_temporary_file(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import pyarrow as pa
+
+    from disclosure_atlas.reference import store
+
+    path = tmp_path / "reference.parquet"
+    schema = pa.schema([("isin", pa.string()), ("name", pa.string())])
+    assert store.merge_write(path, schema, "isin", [{"isin": EXAMPLE_ISIN, "name": "Original"}]) == 1
+    before = path.read_bytes()
+    sibling = path.with_suffix(".parquet.tmp")
+    sibling.write_bytes(b"unrelated data")
+    replacement = [{"isin": EXAMPLE_ISIN, "name": "Updated"}]
+
+    def partial_write(_table, destination, **_kwargs):
+        Path(destination).write_bytes(b"partially written parquet")
+        raise OSError("simulated Parquet write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store.pq, "write_table", partial_write)
+        with pytest.raises(OSError, match="simulated Parquet write failure"):
+            store.merge_write(path, schema, "isin", replacement)
+    assert path.read_bytes() == before
+    assert sibling.read_bytes() == b"unrelated data"
+    assert set(tmp_path.iterdir()) == {path, sibling}
+    assert store.merge_write(path, schema, "isin", replacement) == 1
+    assert store.read_cache(path, schema).to_pylist() == replacement
+    assert sibling.read_bytes() == b"unrelated data"
+
+
+def test_firds_refresh_retries_after_cache_write_fails_preserving_existing_keys(lake, monkeypatch):
+    from pathlib import Path
+
+    from disclosure_atlas.reference import store
+
+    http = FakeHttp()
+    assert firds.refresh_firds(lake, [EXAMPLE_ISIN], http=http) == (1, 1)
+    path = lake.reference_path("firds_instruments")
+    before = path.read_bytes()
+    sibling = path.with_suffix(".parquet.tmp")
+    sibling.write_bytes(b"unrelated cache staging")
+    selected = [f" {EXAMPLE_OPTION['isin'].lower()} "]
+
+    def fail(_data, destination, **_kwargs):
+        Path(destination).write_bytes(b"unfinished parquet")
+        raise OSError("fixture cache write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store.pq, "write_table", fail)
+        with pytest.raises(OSError, match="fixture cache write failure"):
+            firds.refresh_firds(lake, selected, http=http)
+    assert path.read_bytes() == before
+    assert sibling.read_bytes() == b"unrelated cache staging"
+    assert not list(path.parent.glob(".reference-cache-*"))
+    assert firds.refresh_firds(lake, selected, http=http) == (1, 2)
+    assert pq.read_table(path).column("isin").to_pylist() == sorted([EXAMPLE_ISIN, EXAMPLE_OPTION["isin"]])
+    assert sibling.read_bytes() == b"unrelated cache staging"

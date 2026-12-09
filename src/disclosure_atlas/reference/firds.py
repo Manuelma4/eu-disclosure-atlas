@@ -75,10 +75,15 @@ def parse_firds_zip(
     content: bytes, file_date: date | None, fetched_at: datetime, wanted: set[str] | None = None
 ) -> Iterator[dict[str, Any]]:
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
-        for name in archive.namelist():
-            if name.lower().endswith(".xml"):
-                with archive.open(name) as stream:
-                    yield from parse_firds_xml(stream, file_date, fetched_at, wanted)
+        members = [member for member in archive.infolist() if member.filename.lower().endswith(".xml")]
+        names = set()
+        for member in members:
+            if member.filename in names:
+                raise ValueError(f"Duplicate FIRDS XML member: {member.filename}")
+            names.add(member.filename)
+        for member in members:
+            with archive.open(member) as stream:
+                yield from parse_firds_xml(stream, file_date, fetched_at, wanted)
 
 
 def latest_full_files(http: PoliteClient, today: date | None = None) -> tuple[date, list[str]]:
@@ -91,8 +96,13 @@ def latest_full_files(http: PoliteClient, today: date | None = None) -> tuple[da
         "wt": "json",
         "rows": 1000,
     })
+    catalog = response.json()["response"]
+    documents = catalog["docs"]
+    total = catalog.get("numFound", len(documents))
+    if type(total) is not int or total != len(documents):
+        raise ValueError("Incomplete FIRDS file catalog")
     files = [
-        doc for doc in response.json()["response"]["docs"]
+        doc for doc in documents
         if doc.get("file_type") == "FULINS" and str(doc.get("file_name", "")).startswith(FILE_PREFIX)
     ]
     if not files:
@@ -113,10 +123,15 @@ def refresh_firds(
     lake: Lake, isins: Iterable[str] | None = None, *, keep_all: bool = False, http: PoliteClient | None = None
 ) -> tuple[int, int]:
     """Read the latest weekly equity files and cache the lake's ISINs (or ``isins``). Returns (found, total)."""
-    http = http or PoliteClient()
-    wanted = None if keep_all else (set(isins) if isins is not None else lake_identifiers(lake, ISIN_SQL))
+    if keep_all:
+        wanted = None
+    elif isins is None:
+        wanted = lake_identifiers(lake, ISIN_SQL)
+    else:
+        wanted = {value.upper() for value in map(str.strip, isins) if value}
     if wanted is not None and not wanted:
         return 0, merge_write(lake.reference_path("firds_instruments"), FIRDS_SCHEMA, "isin", [])
+    http = http or PoliteClient()
     file_date, links = latest_full_files(http)
     records: list[dict[str, Any]] = []
     for link in links:
