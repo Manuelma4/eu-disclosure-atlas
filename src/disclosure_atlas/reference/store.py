@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import pyarrow as pa
@@ -50,7 +51,8 @@ def merge_write(path: Path, schema: pa.Schema, key: str, records: Iterable[dict[
         old = old.filter(pc.invert(pc.is_in(old.column(key), value_set=new.column(key).unique())))
     table = pa.concat_tables([old, new]).sort_by([(key, "ascending")])
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".parquet.tmp")
-    pq.write_table(table, tmp, compression="zstd")
-    tmp.replace(path)
+    with TemporaryDirectory(dir=path.parent, prefix=".reference-cache-") as temporary:
+        staged = Path(temporary) / path.name
+        pq.write_table(table, staged, compression="zstd")
+        staged.replace(path)
     return len(table)

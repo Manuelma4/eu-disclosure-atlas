@@ -330,3 +330,34 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+def test_reference_parquet_failure_preserves_cache_and_unrelated_temporary_file(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import pyarrow as pa
+
+    from disclosure_atlas.reference import store
+
+    path = tmp_path / "reference.parquet"
+    schema = pa.schema([("isin", pa.string()), ("name", pa.string())])
+    assert store.merge_write(path, schema, "isin", [{"isin": EXAMPLE_ISIN, "name": "Original"}]) == 1
+    before = path.read_bytes()
+    sibling = path.with_suffix(".parquet.tmp")
+    sibling.write_bytes(b"unrelated data")
+    replacement = [{"isin": EXAMPLE_ISIN, "name": "Updated"}]
+
+    def partial_write(_table, destination, **_kwargs):
+        Path(destination).write_bytes(b"partially written parquet")
+        raise OSError("simulated Parquet write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store.pq, "write_table", partial_write)
+        with pytest.raises(OSError, match="simulated Parquet write failure"):
+            store.merge_write(path, schema, "isin", replacement)
+    assert path.read_bytes() == before
+    assert sibling.read_bytes() == b"unrelated data"
+    assert set(tmp_path.iterdir()) == {path, sibling}
+    assert store.merge_write(path, schema, "isin", replacement) == 1
+    assert store.read_cache(path, schema).to_pylist() == replacement
+    assert sibling.read_bytes() == b"unrelated data"
