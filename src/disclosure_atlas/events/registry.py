@@ -14,7 +14,13 @@ CONTENT_TYPE = "application/vnd.schemaregistry.v1+json"
 class SchemaRegistry:
     def __init__(self, url: str, client: httpx.Client | None = None) -> None:
         self.url = url.rstrip("/")
-        self.http = client or httpx.Client(timeout=10)
+        self._owns_client = client is None
+        self.http = httpx.Client(timeout=10) if client is None else client
+
+    def close(self) -> None:
+        """Close the HTTP client when the registry created it."""
+        if self._owns_client:
+            self.http.close()
 
     def set_compatibility(self, subject: str, level: str = "BACKWARD") -> None:
         response = self.http.put(
