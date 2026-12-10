@@ -15,9 +15,11 @@ Consumers need replay, independent offsets, schema evolution rules and delivery 
 - **Topics:** `atlas.filings.v1` (key: issuer LEI, so each issuer's events stay ordered), `atlas.snapshots.v1`,
   `atlas.extraction.requests.v1` / `.results.v1`, `atlas.notifications.v1` with `*.retry.5m`, `*.retry.1h` and
   `*.dlq` topics for delivery retries.
-- **No dual writes:** events are published from the lake's change feed, the difference between two committed
-  snapshots, with a checkpoint stored after publishing. A crash can only re-publish, never lose. Producers are
-  idempotent and consumers deduplicate on the event `id` (the record id).
+- **No dual writes:** each change-feed run reads one committed lake snapshot and selects filings after its
+  saved stream position. It advances the checkpoint after the broker acknowledges the page. A failed
+  checkpoint write after acknowledgment can replay those filings with the same event IDs. Use one
+  publisher per checkpoint. A later lake commit becomes visible on the next run. Consumers deduplicate
+  on the filing event `id` (the record id).
 - **Stream processing:** real-time signals (for example three or more insiders of one issuer buying within
   30 days) run as a stateful consumer over `atlas.filings.v1` and publish `atlas.signals.v1`.
 
