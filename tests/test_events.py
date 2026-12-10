@@ -158,3 +158,17 @@ def test_watch_once_publishes_after_ingest(tmp_path, monkeypatch, capsys):
     assert main(["--lake", str(tmp_path / "lake"), "watch", "se_fi_pdmr", "--once"]) == 0
     assert len(bus.on(FILING_PUBLISHED.topic)) == 2  # empty lake at start: everything ingested is new
     assert "published 2 filings" in capsys.readouterr().out
+
+
+def test_contract_check_names_a_non_utf8_schema_without_rewriting_it(tmp_path, capsys):
+    assert main(["contracts", "--out", str(tmp_path)]) == 0
+    broken = tmp_path / "filing-published.v1.json"
+    original = b'{"title": "\xff"}\n'
+    broken.write_bytes(original)
+
+    assert main(["contracts", "--out", str(tmp_path), "--check"]) == 1
+    report = capsys.readouterr().err
+    assert "filing-published.v1" in report and "snapshot-committed.v1" not in report
+    assert broken.read_bytes() == original
+    assert main(["contracts", "--out", str(tmp_path)]) == 0
+    assert main(["contracts", "--out", str(tmp_path), "--check"]) == 0
