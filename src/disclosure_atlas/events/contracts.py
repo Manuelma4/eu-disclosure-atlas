@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -104,6 +104,11 @@ def stale_contracts(out_dir: Path | str) -> list[str]:
 
 def headers(event: EventType, event_id: str, time: datetime, subject: str | None = None) -> list[tuple[str, bytes]]:
     """CloudEvents binary-mode Kafka headers (CloudEvents Kafka protocol binding)."""
+    if not isinstance(event_id, str) or not event_id:
+        raise ValueError("CloudEvents requires a nonempty event ID")
+    offset = time.utcoffset()
+    if offset is None or offset % timedelta(minutes=1):
+        raise ValueError("CloudEvents time requires a whole-minute UTC offset")
     values = {
         "ce_specversion": SPEC_VERSION,
         "ce_id": event_id,

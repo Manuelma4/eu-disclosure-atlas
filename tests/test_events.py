@@ -1,7 +1,7 @@
 """Change-feed publisher, event contracts and schema registry, offline (fake bus, mocked registry)."""
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -12,7 +12,7 @@ from disclosure_atlas.cli import main
 from disclosure_atlas.connectors.base import ParseContext
 from disclosure_atlas.connectors.se_fi_pdmr import SwedenFIPDMR
 from disclosure_atlas.events.bus import DeliveryError
-from disclosure_atlas.events.contracts import EVENT_TYPES, FILING_PUBLISHED, SNAPSHOT_COMMITTED, stale_contracts
+from disclosure_atlas.events.contracts import EVENT_TYPES, FILING_PUBLISHED, SNAPSHOT_COMMITTED, headers, stale_contracts
 from disclosure_atlas.events.publisher import ChangeFeedPublisher, parse_stream_id
 from disclosure_atlas.events.registry import SchemaRegistry
 from disclosure_atlas.lake import Lake
@@ -108,6 +108,28 @@ def test_backfill_publishes_history_in_order(lake):
     positions = [parse_stream_id(f"{m['value']['first_seen_at']}|{m['value']['id']}")
                  for m in bus.on(FILING_PUBLISHED.topic)]
     assert positions == sorted(positions)
+
+
+@pytest.mark.parametrize("clock", [
+    T0.replace(tzinfo=None),
+    T0.replace(tzinfo=timezone(timedelta(seconds=30))),
+])
+def test_event_time_rejects_non_rfc3339_offsets(clock):
+    with pytest.raises(ValueError, match="whole-minute UTC offset"):
+        headers(FILING_PUBLISHED, "filing-1", clock)
+
+
+@pytest.mark.parametrize("event", [FILING_PUBLISHED, SNAPSHOT_COMMITTED])
+def test_event_headers_require_a_nonempty_identity(event):
+    with pytest.raises(ValueError, match="CloudEvents requires a nonempty event ID"):
+        headers(event, "", T0)
+    assert dict(headers(event, "event-001", T0))["ce_id"] == b"event-001"
+
+
+def test_event_time_preserves_utc_and_zoned_wire_values():
+    zoned = T0.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    assert dict(headers(FILING_PUBLISHED, "filing-1", T0))["ce_time"] == b"2026-10-02T22:00:00Z"
+    assert dict(headers(FILING_PUBLISHED, "filing-1", zoned))["ce_time"] == b"2026-10-03T03:30:00+05:30"
 
 
 def test_contracts_are_committed_and_current(tmp_path, capsys):
