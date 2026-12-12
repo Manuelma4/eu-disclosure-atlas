@@ -121,6 +121,53 @@ def test_contracts_are_committed_and_current(tmp_path, capsys):
     assert set(schema["required"]) >= {"id", "first_seen_at", "issuer_name"}
 
 
+def test_contract_check_reads_only_enough_to_detect_a_trailing_character(tmp_path, monkeypatch):
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    assert main(["contracts", "--out", str(tmp_path)]) == 0
+    contract = tmp_path / f"{FILING_PUBLISHED.name}.json"
+    expected_length = len(contract.read_text(encoding="utf-8"))
+    with contract.open("a", encoding="utf-8") as file:
+        file.write(" " * 16384)
+
+    opened = Path.open
+    reads = []
+
+    def track_contract(path, *args, **kwargs):
+        file = opened(path, *args, **kwargs)
+        if path == contract:
+            file.read = Mock(wraps=file.read)
+            reads.append(file.read)
+        return file
+
+    monkeypatch.setattr(Path, "open", track_contract)
+    assert stale_contracts(tmp_path) == [FILING_PUBLISHED.name]
+    assert len(reads) == 1
+    reads[0].assert_called_once_with(expected_length + 1)
+
+
+def test_contract_check_reports_a_directory_in_place_of_a_schema(tmp_path, capsys):
+    assert main(["contracts", "--out", str(tmp_path)]) == 0
+    capsys.readouterr()
+    missing_file = tmp_path / "filing-published.v1.json"
+    missing_file.unlink()
+    missing_file.mkdir()
+
+    assert main(["contracts", "--out", str(tmp_path), "--check"]) == 1
+    assert "filing-published.v1" in capsys.readouterr().err
+    assert missing_file.is_dir()
+
+
+def test_contract_check_reports_when_the_output_path_is_a_file(tmp_path, capsys):
+    out = tmp_path / "events"
+    out.write_text("existing output")
+    assert main(["contracts", "--out", str(out), "--check"]) == 1
+    diagnostic = capsys.readouterr().err
+    assert all(event.name in diagnostic for event in EVENT_TYPES)
+    assert out.read_text() == "existing output"
+
+
 def test_schema_registry_sets_backward_compatibility_and_registers():
     calls = []
 
@@ -158,3 +205,17 @@ def test_watch_once_publishes_after_ingest(tmp_path, monkeypatch, capsys):
     assert main(["--lake", str(tmp_path / "lake"), "watch", "se_fi_pdmr", "--once"]) == 0
     assert len(bus.on(FILING_PUBLISHED.topic)) == 2  # empty lake at start: everything ingested is new
     assert "published 2 filings" in capsys.readouterr().out
+
+
+def test_contract_check_names_a_non_utf8_schema_without_rewriting_it(tmp_path, capsys):
+    assert main(["contracts", "--out", str(tmp_path)]) == 0
+    broken = tmp_path / "filing-published.v1.json"
+    original = b'{"title": "\xff"}\n'
+    broken.write_bytes(original)
+
+    assert main(["contracts", "--out", str(tmp_path), "--check"]) == 1
+    report = capsys.readouterr().err
+    assert "filing-published.v1" in report and "snapshot-committed.v1" not in report
+    assert broken.read_bytes() == original
+    assert main(["contracts", "--out", str(tmp_path)]) == 0
+    assert main(["contracts", "--out", str(tmp_path), "--check"]) == 0
