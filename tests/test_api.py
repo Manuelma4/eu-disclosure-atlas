@@ -98,8 +98,13 @@ def test_overview_uses_one_cutoff_when_the_clock_crosses_during_a_request(client
     assert before_cutoff.json()["buy_eur_30d"] == buy["amount_eur"]
     assert before_cutoff.json()["largest_buys_30d"] == [buy]
 
-    clock = after
     crosses_during_request = False
+    clock = expires
+    boundary = client.get(path)
+    assert boundary.json() == before_cutoff.json()
+    assert boundary.headers["etag"] == before_cutoff.headers["etag"]
+
+    clock = expires + timedelta(microseconds=1)
     refreshed = client.get(path, headers={"If-None-Match": before_cutoff.headers["etag"]})
     assert refreshed.status_code == 200
     assert refreshed.headers["x-atlas-snapshot"] == before_cutoff.headers["x-atlas-snapshot"]

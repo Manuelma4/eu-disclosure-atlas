@@ -42,7 +42,7 @@ January 2030. It centralises access to filings, not a harmonised, research-ready
 | Surface | What it does | Status |
 |---|---|---|
 | **Website** | English interface with a live tape, insider flow, company pages with price charts and insider markers, filings search, an in-browser explorer (DuckDB-WASM + Mosaic), and Ctrl/Cmd+K search | Live (Next.js 16.4) |
-| **REST API `/v1`** | Filings, issuers, statistics; OpenAPI 3.1, cursor pagination, ETags pinned to data snapshots | Live (FastAPI) |
+| **REST API `/v1`** | Filings, issuers, statistics; OpenAPI 3.1, cursor pagination, snapshot-aware ETags with live result checks | Live (FastAPI) |
 | **Live stream `/v1/stream`** | Server-sent events for every newly ingested filing, resumable; fanned out from Kafka by a Go gateway | Live |
 | **Open data** | Gold tables as Parquet (`disclosure-atlas export`, `GET /v1/exports`), daily releases next | Partial |
 | **MCP server `/mcp`** | Tools, a guarded `sql` tool and an MCP App so AI agents can query the dataset ([docs/ai.md](docs/ai.md)) | Live |
@@ -138,6 +138,26 @@ disclosure-atlas query "
 disclosure-atlas export --out exports                     # gold tables as Parquet
 disclosure-atlas publish --out dist/open-data/local       # full open-data release folder (docs/open-data.md)
 ```
+
+### When can a cached total change without an ingestion?
+
+A purchase published exactly 30 days ago still counts in the overview.
+One microsecond later it leaves both the total and the list of largest buys.
+The snapshot ID is unchanged. The API uses the same cutoff for both queries
+and includes the live response in the ETag. This costs a fresh read on
+revalidation, even when the response body can be omitted.
+
+Run the [overview regression](tests/test_api.py) with the development and API
+dependencies and the DuckLake extension available locally.
+
+```bash
+python -m pytest -q tests/test_api.py::test_overview_uses_one_cutoff_when_the_clock_crosses_during_a_request
+```
+
+With a synthetic filing and a controlled clock, the previous ETag gets a 200
+after expiry. Repeating the request with the new ETag gets an empty 304.
+[The caching decision](docs/decisions/0008-rest-sse-mcp-and-snapshot-caching.md)
+also covers historical issuer requests.
 
 ## Open data
 
