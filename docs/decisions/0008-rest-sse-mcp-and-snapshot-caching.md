@@ -34,10 +34,10 @@ development dependencies and DuckLake extension available.
 
 ```sh
 python -m pytest -q tests/test_api.py \
-  -k 'cutoff_when_the_clock_crosses or tied_rows_have_stable_order or same_latest_filing or pinned_issuer_windows or pinned_issuer_revalidation or live_etag_changes'
+  -k 'cutoff_when_the_clock_crosses or only_the_aggregate_changes or tied_rows_have_stable_order or same_latest_filing or pinned_issuer_windows or pinned_issuer_revalidation or live_etag_changes'
 ```
 
-The nine selected cases use synthetic filings and a local DuckLake catalog.
+The ten selected cases use synthetic filings and a local DuckLake catalog.
 They exercise ties in issuer and overview queries, a clock crossing within a
 single overview request, and a change to a live response at a fixed snapshot.
 An unchanged conditional request returns an empty HTTP 304. A changed live
@@ -48,3 +48,15 @@ validator uses only an existence check. Verified with DuckDB 1.5.0.
 ## Consequences
 - The CDN absorbs most read traffic; API replicas stay small and stateless.
 - Third parties get the same API the website uses, so it is always exercised and documented.
+
+### When only the total changes
+
+The overview shows the eight largest purchases and the fifteen latest filings.
+Neither list is a sufficient cache key. In the aggregate regression, the oldest
+of sixteen purchases is also the smallest. Exactly 30 days after publication
+it still counts. One microsecond later the count drops from 16 to 15 and the
+total falls from EUR 136 to EUR 135. Both lists and the snapshot stay identical.
+
+The previous ETag must now return the same body as an unconditional GET. The
+new ETag can return an empty 304. The overview still reads the totals, country
+breakdown, largest purchases and latest filings before checking that tag.
