@@ -1,7 +1,7 @@
 """FastAPI application: /v1 read API over the gold views, SSE live stream, RFC 9457 errors.
 
-Every response is pinned to a data version: the ETag is derived from it, so a new ingest invalidates
-caches everywhere at once (see docs/decisions/0008).
+Cached responses use a data version in their ETag. Live rolling windows also use a fingerprint of
+their response content, which can change without a new ingest (see docs/decisions/0008).
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import UTC, date, datetime
@@ -19,6 +20,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -51,24 +53,29 @@ from .security import RateLimitMiddleware, SecurityHeadersMiddleware, rate_limit
 from .signals import signals_router
 
 ISSUER_COLUMNS = """
-    issuer_lei AS lei, arg_max(issuer_name, published_at) AS name, arg_max(jurisdiction, published_at) AS country,
+    issuer_lei AS lei,
+    arg_max(issuer_name, (published_at, record_id)) FILTER (WHERE published_at IS NOT NULL) AS name,
+    arg_max(jurisdiction, (published_at, record_id)) FILTER (WHERE published_at IS NOT NULL) AS country,
     count(*) AS transactions, max(published_at) AS last_published_at,
-    sum(direction * amount_eur) FILTER (WHERE is_open_market AND published_at >= now() - INTERVAL 365 DAY)
+    sum(direction * amount_eur) FILTER (WHERE is_open_market AND published_at >= coalesce(?, now()) - INTERVAL 365 DAY)
         AS net_open_market_eur_365d
 """
 ENRICHED_COLUMNS = "e.legal_name, e.primary_ticker, e.primary_exchange, coalesce(e.tickers, []) AS tickers"
 """Issuer reference data (GLEIF legal name, OpenFIGI tickers) joined from the gold ``issuers`` view."""
 CACHE_CONTROL = "public, max-age=30, s-maxage=60, stale-while-revalidate=600"
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+PINNED_ISSUER_ETAG_VARIANT = "issuer-clock-order-v2-"
+_ETAG_LIST_MEMBER = re.compile(r'[ \t]*(?:(?:W/)?"([\x21\x23-\x7e\x80-\xff]*)"[ \t]*)?(?:,|\Z)')
 AsOf = Annotated[
     int | None,
     Query(ge=0, description="Time travel: answer from this DuckLake snapshot id (see the X-Atlas-Snapshot header)"),
 ]
 DESCRIPTION = """
 Open, unified data on insider trading (MAR Article 19) and short selling (SSR Article 6) across European
-markets. Natural persons appear only as pseudonymous ids. Every response is pinned to a data snapshot,
-exposed in the `ETag` and `X-Atlas-Snapshot` headers. Transaction and issuer endpoints accept `?as_of=<snapshot>`
-to answer from an earlier snapshot, so published figures stay reproducible. Not investment advice.
+markets. Natural persons appear only as pseudonymous ids. Filing-backed endpoints identify the selected
+DuckLake snapshot in the `X-Atlas-Snapshot` header. On transaction and issuer endpoints, `?as_of=<snapshot>`
+selects the filing snapshot. Issuer enrichment can change when reference files are refreshed, and rolling
+issuer metrics use snapshot time when pinned. Not investment advice.
 """
 
 
@@ -93,12 +100,53 @@ def _parse_event_id(event_id: str) -> tuple[datetime, str]:
         raise HTTPException(HTTPStatus.BAD_REQUEST, "Invalid stream position") from exc
 
 
-def _conditional(request: Request, response: Response, snapshot: Snapshot) -> Response | None:
-    """Set ETag and caching headers; return a 304 response when the client already has this version."""
-    etag = f'W/"{snapshot.version}-{hashlib.sha1(str(request.url).encode()).hexdigest()[:10]}"'
+def _if_none_match(value: str, opaque_tag: str) -> bool:
+    """Match an HTTP validator list using weak comparison (RFC 9110, §13.1.2)."""
+    if value.strip(" \t") == "*":
+        return True
+    offset = 0
+    matched = False
+    while offset < len(value):
+        member = _ETAG_LIST_MEMBER.match(value, offset)
+        if member is None:
+            return False
+        matched |= member[1] == opaque_tag
+        offset = member.end()
+    return matched
+
+
+def _conditional(
+    request: Request, response: Response, snapshot: Snapshot, *,
+    live_payload: Any = None,
+) -> Response | None:
+    """Set cache headers and check the precondition for an existing representation."""
+    variant = ""
+    if not snapshot.pinned and live_payload is not None:
+        encoded = json.dumps(jsonable_encoder(live_payload), sort_keys=True, separators=(",", ":")).encode()
+        variant = f"live-{hashlib.sha256(encoded).hexdigest()}-"
+    opaque_tag = f"{snapshot.version}-{variant}{hashlib.sha1(str(request.url).encode()).hexdigest()[:10]}"
+    etag = f'W/"{opaque_tag}"'
     cache = IMMUTABLE_CACHE_CONTROL if snapshot.pinned else CACHE_CONTROL
     headers = {"ETag": etag, "Cache-Control": cache, "X-Atlas-Snapshot": snapshot.version}
-    if request.headers.get("if-none-match") == etag:
+    if _if_none_match(",".join(request.headers.getlist("if-none-match")), opaque_tag):
+        return Response(status_code=HTTPStatus.NOT_MODIFIED, headers=headers)
+    response.headers.update(headers)
+    return None
+
+
+def _pinned_issuer_conditional(
+    request: Request, response: Response, snapshot: Snapshot, result: dict[str, Any] | list[IssuerSummary],
+) -> Response | None:
+    # Reference files can change at a fixed filing snapshot. Bind each tag to its request.
+    payload = json.dumps(jsonable_encoder(result), sort_keys=True, separators=(",", ":")).encode()
+    url_hash = hashlib.sha1(str(request.url).encode()).hexdigest()[:10]
+    opaque_tag = f"{snapshot.version}-{PINNED_ISSUER_ETAG_VARIANT}{hashlib.sha256(payload).hexdigest()}-{url_hash}"
+    headers = {
+        "ETag": f'W/"{opaque_tag}"',
+        "Cache-Control": "public, no-cache",
+        "X-Atlas-Snapshot": snapshot.version,
+    }
+    if _if_none_match(",".join(request.headers.getlist("if-none-match")), opaque_tag):
         return Response(status_code=HTTPStatus.NOT_MODIFIED, headers=headers)
     response.headers.update(headers)
     return None
@@ -310,11 +358,11 @@ def create_app(
     @app.get("/v1/insider-transactions/{record_id}", response_model=Transaction, tags=["insider-transactions"])
     def get_transaction(record_id: str, request: Request, response: Response, as_of: AsOf = None) -> Any:
         with read_model.snapshot(as_of) as snap:
+            row = snap.one(f"SELECT {TX_COLUMNS} FROM insider_transactions WHERE record_id = ?", [record_id])
+            if row is None:
+                raise HTTPException(HTTPStatus.NOT_FOUND, f"No transaction {record_id}")
             if not_modified := _conditional(request, response, snap):
                 return not_modified
-            row = snap.one(f"SELECT {TX_COLUMNS} FROM insider_transactions WHERE record_id = ?", [record_id])
-        if row is None:
-            raise HTTPException(HTTPStatus.NOT_FOUND, f"No transaction {record_id}")
         return row
 
     @app.get("/v1/issuers", response_model=list[IssuerSummary], tags=["issuers"])
@@ -334,36 +382,54 @@ def create_app(
             where.append("jurisdiction = ?")
             params.append(country.upper())
         with read_model.snapshot(as_of) as snap:
-            if not_modified := _conditional(request, response, snap):
-                return not_modified
-            return snap.rows(
+            reference_time = lake.snapshot_time(as_of) if as_of is not None else None
+            rows = snap.rows(
                 f"SELECT s.*, {ENRICHED_COLUMNS} FROM ("
                 f"SELECT {ISSUER_COLUMNS} FROM insider_transactions WHERE {' AND '.join(where)} "
-                "GROUP BY issuer_lei ORDER BY last_published_at DESC NULLS LAST LIMIT ?"
+                "GROUP BY issuer_lei ORDER BY last_published_at DESC NULLS LAST, lei LIMIT ?"
                 ") s LEFT JOIN issuers e ON e.lei = s.lei ORDER BY s.last_published_at DESC NULLS LAST, s.lei",
-                [*params, limit],
+                [reference_time, *params, limit],
             )
+            if not snap.pinned and (not_modified := _conditional(request, response, snap, live_payload=rows)):
+                return not_modified
+            if not snap.pinned:
+                return rows
+        result = [IssuerSummary(**row) for row in rows]
+        return _pinned_issuer_conditional(request, response, snap, result) or result
 
     @app.get("/v1/issuers/{lei}", response_model=IssuerDetail, tags=["issuers"])
     def get_issuer(lei: str, request: Request, response: Response, as_of: AsOf = None) -> Any:
         lei = lei.upper()
         with read_model.snapshot(as_of) as snap:
-            if not_modified := _conditional(request, response, snap):
-                return not_modified
+            reference_time = lake.snapshot_time(as_of) if as_of is not None else None
+            if snap.pinned:
+                # The filing snapshot fixes the aggregates, but reference files can change independently.
+                reference = snap.one(
+                    f"SELECT {ENRICHED_COLUMNS} FROM ("
+                    "SELECT ? AS lei FROM insider_transactions WHERE issuer_lei = ? HAVING count(*) > 0"
+                    ") s LEFT JOIN issuers e ON e.lei = s.lei",
+                    [lei, lei],
+                )
+                if reference is None:
+                    raise HTTPException(HTTPStatus.NOT_FOUND, f"No issuer with LEI {lei}")
+                if not_modified := _pinned_issuer_conditional(request, response, snap, reference):
+                    return not_modified
             summary = snap.one(
                 f"""
                 SELECT {ISSUER_COLUMNS},
                     count(DISTINCT pdmr_id) FILTER (WHERE is_open_market AND direction > 0
-                        AND published_at >= now() - INTERVAL 90 DAY) AS distinct_buyers_90d,
+                        AND published_at >= coalesce(?, now()) - INTERVAL 90 DAY) AS distinct_buyers_90d,
                     count(DISTINCT pdmr_id) FILTER (WHERE is_open_market AND direction < 0
-                        AND published_at >= now() - INTERVAL 90 DAY) AS distinct_sellers_90d
+                        AND published_at >= coalesce(?, now()) - INTERVAL 90 DAY) AS distinct_sellers_90d
                 FROM insider_transactions WHERE issuer_lei = ? GROUP BY issuer_lei
                 """,
-                [lei],
+                [reference_time, reference_time, reference_time, lei],
             )
             if summary is None:
                 raise HTTPException(HTTPStatus.NOT_FOUND, f"No issuer with LEI {lei}")
-            summary |= snap.one(f"SELECT {ENRICHED_COLUMNS} FROM issuers e WHERE e.lei = ?", [lei]) or {}
+            summary |= reference if snap.pinned else (
+                snap.one(f"SELECT {ENRICHED_COLUMNS} FROM issuers e WHERE e.lei = ?", [lei]) or {}
+            )
             monthly = snap.rows(
                 """
                 SELECT CAST(date_trunc('month', transaction_date) AS DATE) AS month,
@@ -378,7 +444,7 @@ def create_app(
             )
             roles = snap.rows(
                 "SELECT pdmr_role AS role, count(*) AS transactions, count(DISTINCT pdmr_id) AS people "
-                "FROM insider_transactions WHERE issuer_lei = ? GROUP BY 1 ORDER BY 2 DESC",
+                "FROM insider_transactions WHERE issuer_lei = ? GROUP BY 1 ORDER BY 2 DESC, 1",
                 [lei],
             )
             recent = snap.rows(
@@ -386,22 +452,23 @@ def create_app(
                 "ORDER BY published_at DESC NULLS LAST, record_id DESC LIMIT 100",
                 [lei],
             )
-        return IssuerDetail(
-            **summary,
-            monthly=[MonthPoint(**m) for m in monthly],
-            roles=[RoleStat(**r) for r in roles],
-            recent=[Transaction(**t) for t in recent],
-        )
+            detail = IssuerDetail(
+                **summary,
+                monthly=[MonthPoint(**m) for m in monthly],
+                roles=[RoleStat(**r) for r in roles],
+                recent=[Transaction(**t) for t in recent],
+            )
+            if not snap.pinned and (not_modified := _conditional(request, response, snap, live_payload=detail)):
+                return not_modified
+            return detail
 
     @app.get("/v1/stats/overview", response_model=Overview, tags=["stats"])
     def overview(request: Request, response: Response) -> Any:
         recent_30 = "published_at >= now() - INTERVAL 30 DAY"
         with read_model.snapshot() as snap:
-            if not_modified := _conditional(request, response, snap):
-                return not_modified
             totals = snap.one(
                 f"""
-                SELECT count(*) AS transactions, count(DISTINCT issuer_lei) AS issuers,
+                SELECT now() AS window_end, count(*) AS transactions, count(DISTINCT issuer_lei) AS issuers,
                     count(DISTINCT jurisdiction) AS countries, count(DISTINCT source) AS sources,
                     max(published_at) AS last_published_at, max(first_seen_at) AS last_ingested_at,
                     count(*) FILTER (WHERE is_open_market AND direction > 0 AND {recent_30}) AS open_market_buys_30d,
@@ -414,29 +481,33 @@ def create_app(
                 FROM insider_transactions
                 """
             )
+            window_end = totals.pop("window_end")
             by_country = snap.rows(
                 """
                 SELECT jurisdiction AS country, count(*) AS transactions, count(DISTINCT issuer_lei) AS issuers,
                     avg(CASE WHEN filing_lag_days > 5 THEN 1.0 ELSE 0.0 END)
                         FILTER (WHERE filing_lag_days IS NOT NULL) AS late_share
-                FROM insider_transactions GROUP BY 1 ORDER BY 2 DESC
+                FROM insider_transactions GROUP BY 1 ORDER BY 2 DESC, 1
                 """
             )
             largest = snap.rows(
                 f"SELECT {TX_COLUMNS} FROM insider_transactions WHERE is_open_market AND direction > 0 "
-                f"AND {recent_30} AND amount_eur IS NOT NULL ORDER BY amount_eur DESC LIMIT 8"
+                "AND published_at >= CAST(? AS TIMESTAMPTZ) - INTERVAL 30 DAY "
+                "AND amount_eur IS NOT NULL ORDER BY amount_eur DESC, record_id DESC LIMIT 8",
+                [window_end],
             )
             latest = snap.rows(
                 f"SELECT {TX_COLUMNS} FROM insider_transactions "
                 "ORDER BY published_at DESC NULLS LAST, record_id DESC LIMIT 15"
             )
-            return Overview(
+            result = Overview(
                 snapshot=snap.version,
                 **totals,
                 by_country=[CountryStat(**c) for c in by_country],
                 largest_buys_30d=[Transaction(**t) for t in largest],
                 latest=[Transaction(**t) for t in latest],
             )
+            return _conditional(request, response, snap, live_payload=result) or result
 
     @app.get("/v1/stats/flow", response_model=list[FlowPoint], tags=["stats"])
     def flow(
@@ -452,9 +523,7 @@ def create_app(
             where.append("jurisdiction = ?")
             params.append(country.upper())
         with read_model.snapshot() as snap:
-            if not_modified := _conditional(request, response, snap):
-                return not_modified
-            return snap.rows(
+            rows = snap.rows(
                 f"""
                 SELECT CAST(date_trunc('{bucket}', transaction_date) AS DATE) AS period,
                     sum(amount_eur) FILTER (WHERE direction > 0) AS buy_eur,
@@ -466,6 +535,7 @@ def create_app(
                 """,
                 params,
             )
+            return _conditional(request, response, snap, live_payload=rows) or rows
 
     def new_filings(position: tuple[datetime, str]) -> list[dict[str, Any]]:
         seen, record = position

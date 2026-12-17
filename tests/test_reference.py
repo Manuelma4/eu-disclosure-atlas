@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pyarrow.parquet as pq
 import pytest
 from conftest import EXAMPLE_ISIN, EXAMPLE_LEI, fi_doc, fi_row, make_isin, make_lei
 from fastapi.testclient import TestClient
@@ -305,6 +306,77 @@ def test_issuer_api_exposes_legal_name_and_tickers(lake):
     assert listed[OTHER_LEI]["legal_name"] == "Other Example Aktiebolag" and listed[OTHER_LEI]["tickers"] == []
 
 
+def test_reference_refresh_leaves_live_cache_until_read_model_rebuild(lake, monkeypatch):
+    monkeypatch.setenv("ATLAS_GOLD_CACHE", "1")
+    client = TestClient(create_app(str(lake.root)))
+    path = f"/v1/issuers/{EXAMPLE_LEI}"
+
+    before = client.get(path)
+    assert before.status_code == 200
+    snapshot = before.headers["x-atlas-snapshot"]
+    assert before.json()["primary_ticker"] is None
+
+    load_references(lake, FakeHttp())
+    assert lake.version() == snapshot
+
+    cached = client.get(path)
+    assert cached.status_code == 200
+    assert cached.headers["x-atlas-snapshot"] == snapshot
+    assert cached.json()["primary_ticker"] is None
+
+    pinned = client.get(path, params={"as_of": snapshot})
+    assert pinned.status_code == 200
+    assert pinned.headers["x-atlas-snapshot"] == snapshot
+    assert pinned.json()["primary_ticker"] == "EXROB"
+
+    rebuilt = TestClient(create_app(str(lake.root))).get(path)
+    assert rebuilt.status_code == 200
+    assert rebuilt.headers["x-atlas-snapshot"] == snapshot
+    assert rebuilt.json()["primary_ticker"] == "EXROB"
+
+
+@pytest.mark.parametrize("detail", [False, True], ids=["list", "detail"])
+def test_pinned_issuer_revalidates_after_reference_refresh(lake, detail):
+    client = TestClient(create_app(str(lake.root)))
+    route = f"/v1/issuers/{EXAMPLE_LEI}" if detail else "/v1/issuers"
+    snapshot = lake.version()
+    params = {"as_of": snapshot} if detail else {"as_of": snapshot, "q": EXAMPLE_LEI}
+
+    before = client.get(route, params=params)
+    assert before.status_code == 200
+    initial = before.json() if detail else before.json()[0]
+    assert initial["primary_ticker"] is None
+    previous = before.headers["etag"]
+    assert client.get(route, params=params, headers={"If-None-Match": previous}).status_code == 304
+
+    load_references(lake, FakeHttp())
+    assert lake.version() == snapshot
+    refreshed = client.get(route, params=params, headers={"If-None-Match": previous})
+    assert refreshed.status_code == 200
+    current = refreshed.json() if detail else refreshed.json()[0]
+    assert current["primary_ticker"] == "EXROB"
+    assert refreshed.headers["x-atlas-snapshot"] == snapshot
+    tag = refreshed.headers["etag"]
+    assert tag != previous
+    assert refreshed.headers["cache-control"] == "public, no-cache"
+
+    for header in (tag, tag.removeprefix("W/"), f'"unrelated,tag", {tag}', "*"):
+        unchanged = client.get(route, params=params, headers={"If-None-Match": header})
+        assert unchanged.status_code == 304 and unchanged.content == b""
+        assert unchanged.headers["etag"] == tag
+        assert unchanged.headers["cache-control"] == refreshed.headers["cache-control"]
+        assert unchanged.headers["x-atlas-snapshot"] == snapshot
+
+    repeated = client.get(route, params=params, headers=[("If-None-Match", '"other"'), ("If-None-Match", tag)])
+    assert repeated.status_code == 304
+
+
+def test_pinned_issuer_wildcard_requires_a_representation(lake):
+    client = TestClient(create_app(str(lake.root)))
+    response = client.get("/v1/issuers/UNKNOWN", params={"as_of": lake.version()}, headers={"If-None-Match": "*"})
+    assert response.status_code == 404
+
+
 def test_issuer_api_without_reference_data(lake):
     client = TestClient(create_app(str(lake.root)))
     detail = client.get(f"/v1/issuers/{EXAMPLE_LEI}").json()
@@ -330,3 +402,348 @@ def test_live_reference_endpoints():
     assert links and all("FULINS_E_" in link for link in links) and date.today() - file_date < timedelta(days=15)
     listings = openfigi.fetch_listings(["FR0000120271"])
     assert any(r["is_primary"] and r["exch_code"] == "FP" for r in listings)
+
+
+
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_figi_refresh_rejects_batch_length_mismatch_before_touching_cache(lake, delta):
+    baseline = FakeHttp()
+    assert openfigi.refresh_figi(lake, http=baseline) == (3, 5)
+    cache = lake.reference_path("openfigi_listings")
+    original = cache.read_bytes()
+
+    class UnexpectedResponse(FakeHttp):
+        def post_json(self, url, payload, headers=None):
+            rows = super().post_json(url, payload, headers).json()
+            return Response(rows[:-1] if delta < 0 else [*rows, {"warning": "extra result"}])
+
+    with pytest.raises(ValueError, match="OpenFIGI response count"):
+        openfigi.refresh_figi(lake, refresh=True, http=UnexpectedResponse())
+
+    assert cache.read_bytes() == original
+
+
+
+def test_lei_refresh_matches_cached_identifiers_regardless_of_case(lake):
+    http = FakeHttp()
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI], http=http) == (1, 1)
+    before = len(http.calls)
+
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI.lower(), EXAMPLE_LEI], http=http) == (0, 1)
+    assert len(http.calls) == before
+
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI.lower()], refresh=True, http=http) == (1, 1)
+    assert len(http.calls) == before + 1
+
+
+def test_openfigi_normalizes_explicit_isins_before_skipping_cached_rows(tmp_path, monkeypatch):
+    monkeypatch.delenv(openfigi.API_KEY_ENV, raising=False)
+    lake = Lake(tmp_path)
+    http = FakeHttp()
+    assert openfigi.refresh_figi(lake, [EXAMPLE_ISIN], http=http) == (1, 3)
+    http.calls.clear()
+    supplied = [EXAMPLE_ISIN.lower(), f' {EXAMPLE_ISIN} ']
+    assert openfigi.refresh_figi(lake, supplied, http=http) == (0, 3)
+    assert http.calls == []
+    assert openfigi.refresh_figi(lake, supplied, refresh=True, http=http) == (1, 3)
+    assert len(http.calls) == 1
+
+
+def test_gleif_unrequested_response_does_not_replace_reference_cache(tmp_path):
+    lake = Lake(tmp_path)
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI], http=FakeHttp()) == (1, 1)
+    cache = lake.reference_path('gleif_lei')
+    original = cache.read_bytes()
+
+    class UnrelatedResponse(FakeHttp):
+        def get(self, url, params=None):
+            assert url == gleif.GLEIF_URL
+            return Response({'data': [gleif_record(OTHER_LEI, 'Unrelated issuer')]})
+
+    with pytest.raises(ValueError, match='GLEIF response contains an unrequested LEI'):
+        gleif.refresh_lei(lake, [EXAMPLE_LEI], refresh=True, http=UnrelatedResponse())
+    assert cache.read_bytes() == original
+
+
+def test_gleif_conflicting_rows_preserve_existing_cache(lake, monkeypatch):
+    http = FakeHttp()
+    assert gleif.refresh_lei(lake, [EXAMPLE_LEI], http=http) == (1, 1)
+    path = lake.reference_path("gleif_lei")
+    original = path.read_bytes()
+    records = [gleif_record(EXAMPLE_LEI, "First Name"), gleif_record(EXAMPLE_LEI.lower(), "Other Name")]
+    monkeypatch.setattr(http, "get", lambda *args, **kwargs: Response({"data": records}))
+
+    with pytest.raises(ValueError, match="Conflicting GLEIF records"):
+        gleif.refresh_lei(lake, [EXAMPLE_LEI], refresh=True, http=http)
+    assert path.read_bytes() == original
+
+
+def test_gleif_identical_rows_produce_one_normalized_record():
+    records = [gleif_record(EXAMPLE_LEI, "Example Name"), gleif_record(EXAMPLE_LEI.lower(), "Example Name")]
+    [record] = gleif.parse_gleif({"data": records}, NOW)
+    assert record["lei"] == EXAMPLE_LEI
+
+
+@pytest.mark.parametrize("operation", ["gleif", "firds", "openfigi"])
+@pytest.mark.parametrize("borrowed", [False, True])
+def test_reference_fetch_closes_only_its_own_client(lake, monkeypatch, operation, borrowed):
+    closed = []
+    http = FakeHttp()
+    monkeypatch.setattr(http, "close", lambda: closed.append(True), raising=False)
+    module = {"gleif": gleif, "firds": firds, "openfigi": openfigi}[operation]
+    monkeypatch.setattr(module, "PoliteClient", lambda **kwargs: http)
+    supplied = http if borrowed else None
+    if operation == "gleif":
+        assert gleif.refresh_lei(lake, [EXAMPLE_LEI], http=supplied) == (1, 1)
+    if operation == "firds":
+        assert firds.refresh_firds(lake, [EXAMPLE_ISIN], http=supplied) == (1, 1)
+    if operation == "openfigi":
+        assert openfigi.fetch_listings([EXAMPLE_ISIN], supplied)
+    assert closed == ([] if borrowed else [True])
+
+
+def test_owned_openfigi_client_closes_after_failed_request(monkeypatch):
+    closed = []
+    http = FakeHttp()
+    monkeypatch.setattr(http, "close", lambda: closed.append(True), raising=False)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("fixture request failure")
+
+    monkeypatch.setattr(http, "post_json", fail)
+    monkeypatch.setattr(openfigi, "PoliteClient", lambda **kwargs: http)
+    with pytest.raises(RuntimeError, match="fixture request failure"):
+        openfigi.fetch_listings([EXAMPLE_ISIN])
+    assert closed == [True]
+
+
+def test_gleif_resource_and_attribute_identifiers_must_agree():
+    conflicting = gleif_record(EXAMPLE_LEI, "Conflicting Record")
+    conflicting["id"] = OTHER_LEI
+    with pytest.raises(ValueError, match="GLEIF resource ID"):
+        gleif.parse_gleif({"data": [conflicting]}, NOW)
+
+    matching = gleif_record(EXAMPLE_LEI, "Equivalent Record")
+    matching["id"] = EXAMPLE_LEI.lower()
+    [record] = gleif.parse_gleif({"data": [matching]}, NOW)
+    assert record["lei"] == EXAMPLE_LEI
+    del matching["attributes"]["lei"]
+    [fallback] = gleif.parse_gleif({"data": [matching]}, NOW)
+    assert fallback["lei"] == EXAMPLE_LEI
+
+
+def test_reference_cache_refuses_a_parquet_dataset_directory(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from disclosure_atlas.reference.store import merge_write, read_cache
+
+    schema = pa.schema([("lei", pa.string())])
+    path = tmp_path / "entities.parquet"
+    assert read_cache(path, schema).equals(schema.empty_table())
+    path.mkdir()
+    existing = pa.Table.from_pylist([{"lei": EXAMPLE_LEI}], schema=schema)
+    pq.write_table(existing, path / "part.parquet")
+
+    with pytest.raises(IsADirectoryError):
+        read_cache(path, schema)
+    with pytest.raises(IsADirectoryError):
+        merge_write(path, schema, "lei", [{"lei": OTHER_LEI}])
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["entities.parquet"]
+    assert pq.read_table(path / "part.parquet").equals(existing)
+
+
+def test_full_file_catalog_refuses_a_truncated_response():
+    class PartialHttp(FakeHttp):
+        def get(self, url, params=None):
+            response = super().get(url, params)
+            payload = response.json()
+            payload['response']['numFound'] = len(payload['response']['docs']) + 1
+            return Response(payload)
+
+    with pytest.raises(ValueError, match='Incomplete FIRDS file catalog'):
+        firds.latest_full_files(PartialHttp(), date(2026, 10, 20))
+
+
+def test_firds_refresh_normalizes_explicit_ids_before_filtering(lake):
+    http = FakeHttp()
+    supplied = iter((f" {EXAMPLE_ISIN.lower()} ", EXAMPLE_ISIN.lower(), " "))
+    assert firds.refresh_firds(lake, supplied, http=http) == (1, 1)
+    cached = pq.read_table(lake.reference_path("firds_instruments"))
+    assert cached.column("isin").to_pylist() == [EXAMPLE_ISIN]
+
+
+def test_blank_firds_selection_does_not_fetch_a_catalog(lake):
+    http = FakeHttp()
+    assert firds.refresh_firds(lake, ["", " \t"], http=http) == (0, 0)
+    assert http.calls == []
+
+
+@pytest.mark.parametrize("issue", ["catalog", "archive"])
+def test_firds_failed_refresh_preserves_cache_until_retry(lake, issue):
+    assert firds.refresh_firds(lake, [EXAMPLE_ISIN], http=FakeHttp()) == (1, 1)
+    path = lake.reference_path("firds_instruments")
+    before = path.read_bytes()
+    second = "https://firds.test/E_second.zip"
+
+    class RevisedFiles(FakeHttp):
+        def __init__(self, fail):
+            super().__init__()
+            self.fail = fail
+
+        def get(self, url, params=None):
+            if url == firds.FILES_URL:
+                self.calls.append((url, params, None))
+                docs = [
+                    {"file_type": "FULINS", "file_name": "FULINS_E_20261017_01of02.zip",
+                     "publication_date": "2026-10-17T00:00:00Z", "download_link": "https://firds.test/E_17.zip"},
+                    {"file_type": "FULINS", "file_name": "FULINS_E_20261017_02of02.zip",
+                     "publication_date": "2026-10-17T00:00:00Z", "download_link": second},
+                ]
+                return Response({"response": {"docs": docs, "numFound": 2 + (self.fail == "catalog")}})
+            if url == second:
+                self.calls.append((url, params, None))
+                return Response(content=b"incomplete download" if self.fail == "archive" else
+                                zipped("second.xml", firds_xml(EXAMPLE_OPTION)))
+            return super().get(url, params)
+
+    wanted = [f" {EXAMPLE_ISIN.lower()} ", " "]
+    broken = RevisedFiles(issue)
+    error, message = ((ValueError, "Incomplete FIRDS file catalog") if issue == "catalog"
+                      else (zipfile.BadZipFile, "File is not a zip file"))
+    with pytest.raises(error, match=message):
+        firds.refresh_firds(lake, wanted, http=broken)
+    assert path.read_bytes() == before
+    expected_calls = [firds.FILES_URL]
+    if issue == "archive":
+        expected_calls.extend(["https://firds.test/E_17.zip", second])
+    assert [url for url, _, _ in broken.calls] == expected_calls
+    assert firds.refresh_firds(lake, wanted, http=RevisedFiles(None)) == (1, 1)
+    assert pq.read_table(path).column("isin").to_pylist() == [EXAMPLE_ISIN]
+
+
+def test_reference_parquet_failure_preserves_cache_and_unrelated_temporary_file(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import pyarrow as pa
+
+    from disclosure_atlas.reference import store
+
+    path = tmp_path / "reference.parquet"
+    schema = pa.schema([("isin", pa.string()), ("name", pa.string())])
+    assert store.merge_write(path, schema, "isin", [{"isin": EXAMPLE_ISIN, "name": "Original"}]) == 1
+    before = path.read_bytes()
+    sibling = path.with_suffix(".parquet.tmp")
+    sibling.write_bytes(b"unrelated data")
+    replacement = [{"isin": EXAMPLE_ISIN, "name": "Updated"}]
+
+    def partial_write(_table, destination, **_kwargs):
+        Path(destination).write_bytes(b"partially written parquet")
+        raise OSError("simulated Parquet write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store.pq, "write_table", partial_write)
+        with pytest.raises(OSError, match="simulated Parquet write failure"):
+            store.merge_write(path, schema, "isin", replacement)
+    assert path.read_bytes() == before
+    assert sibling.read_bytes() == b"unrelated data"
+    assert set(tmp_path.iterdir()) == {path, sibling}
+    assert store.merge_write(path, schema, "isin", replacement) == 1
+    assert store.read_cache(path, schema).to_pylist() == replacement
+    assert sibling.read_bytes() == b"unrelated data"
+
+
+def test_firds_refresh_retries_after_cache_write_fails_preserving_existing_keys(lake, monkeypatch):
+    from pathlib import Path
+
+    from disclosure_atlas.reference import store
+
+    http = FakeHttp()
+    assert firds.refresh_firds(lake, [EXAMPLE_ISIN], http=http) == (1, 1)
+    path = lake.reference_path("firds_instruments")
+    before = path.read_bytes()
+    sibling = path.with_suffix(".parquet.tmp")
+    sibling.write_bytes(b"unrelated cache staging")
+    selected = [f" {EXAMPLE_OPTION['isin'].lower()} "]
+
+    def fail(_data, destination, **_kwargs):
+        Path(destination).write_bytes(b"unfinished parquet")
+        raise OSError("fixture cache write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store.pq, "write_table", fail)
+        with pytest.raises(OSError, match="fixture cache write failure"):
+            firds.refresh_firds(lake, selected, http=http)
+    assert path.read_bytes() == before
+    assert sibling.read_bytes() == b"unrelated cache staging"
+    assert not list(path.parent.glob(".reference-cache-*"))
+    assert firds.refresh_firds(lake, selected, http=http) == (1, 2)
+    assert pq.read_table(path).column("isin").to_pylist() == sorted([EXAMPLE_ISIN, EXAMPLE_OPTION["isin"]])
+    assert sibling.read_bytes() == b"unrelated cache staging"
+
+
+@pytest.mark.parametrize(("retry_after", "expected"), [("1", [1.0]), ("60", [60.0]), ("3600", []), ("9" * 400, [])])
+def test_atlas_retry_respects_wait_budget_without_retrying_early(monkeypatch, retry_after, expected):
+    import httpx
+
+    from disclosure_atlas import http as atlas_http
+
+    sleeps, attempts = [], []
+    monkeypatch.setattr(atlas_http.time, "sleep", sleeps.append)
+
+    def serve(request):
+        attempts.append(request)
+        if len(attempts) == 1:
+            return httpx.Response(429, headers={"Retry-After": retry_after})
+        return httpx.Response(200, json={"fixture": True})
+
+    client = PoliteClient(min_interval=0)
+    client._client.close()
+    client._client = httpx.Client(transport=httpx.MockTransport(serve))
+    try:
+        if expected:
+            assert client.get("https://fixture.test").json() == {"fixture": True}
+            assert len(attempts) == 2
+        else:
+            with pytest.raises(httpx.HTTPStatusError) as error:
+                client.get("https://fixture.test")
+            assert error.value.response.status_code == 429
+            assert len(attempts) == 1
+        assert sleeps == expected
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(("seconds", "expected"), [(30, [30]), (-30, []), (61, None)])
+def test_composed_retry_budget_honors_dates_without_retrying_early(monkeypatch, seconds, expected):
+    from email.utils import format_datetime
+
+    import httpx
+
+    from disclosure_atlas import http as atlas_http
+
+    sleeps, attempts = [], []
+    monkeypatch.setattr(atlas_http.time, "sleep", sleeps.append)
+    monkeypatch.setattr(atlas_http.time, "time", lambda: NOW.timestamp())
+    when = format_datetime(NOW + timedelta(seconds=seconds), usegmt=True)
+
+    def serve(request):
+        attempts.append(request)
+        if len(attempts) == 1:
+            return httpx.Response(503, headers={"Retry-After": when})
+        return httpx.Response(200, json={"fixture": True})
+
+    client = PoliteClient(min_interval=0)
+    client._client.close()
+    client._client = httpx.Client(transport=httpx.MockTransport(serve))
+    try:
+        if expected is None:
+            with pytest.raises(httpx.HTTPStatusError) as error:
+                client.get("https://fixture.test")
+            assert error.value.response.status_code == 503
+            assert len(attempts) == 1 and not sleeps
+        else:
+            assert client.get("https://fixture.test").status_code == 200
+            assert len(attempts) == 2 and sleeps == expected
+    finally:
+        client.close()

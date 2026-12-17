@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import pyarrow as pa
@@ -32,7 +33,13 @@ def lake_identifiers(lake: Lake, sql: str) -> set[str]:
 
 
 def read_cache(path: Path, schema: pa.Schema) -> pa.Table:
-    return pq.read_table(path, schema=schema) if path.exists() else schema.empty_table()
+    # The cache is one atomically replaced file. A directory is not a cache dataset.
+    try:
+        stream = path.open("rb")
+    except FileNotFoundError:
+        return schema.empty_table()
+    with stream:
+        return pq.read_table(stream, schema=schema)
 
 
 def cached_keys(path: Path, schema: pa.Schema, key: str) -> set[str]:
@@ -42,15 +49,19 @@ def cached_keys(path: Path, schema: pa.Schema, key: str) -> set[str]:
 def merge_write(path: Path, schema: pa.Schema, key: str, records: Iterable[dict[str, Any]]) -> int:
     """Replace the cached rows of every key in ``records`` and keep the others; returns the total row count.
 
-    Writes to a temporary file first, so a reader never sees a half-written cache.
+    Empty updates leave an existing cache intact. Writes go through a temporary file.
     """
     new = pa.Table.from_pylist(list(records), schema=schema)
+    existing = path.is_file()
     old = read_cache(path, schema)
+    if not len(new) and existing:
+        return len(old)
     if len(new):
         old = old.filter(pc.invert(pc.is_in(old.column(key), value_set=new.column(key).unique())))
     table = pa.concat_tables([old, new]).sort_by([(key, "ascending")])
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".parquet.tmp")
-    pq.write_table(table, tmp, compression="zstd")
-    tmp.replace(path)
+    with TemporaryDirectory(dir=path.parent, prefix=".reference-cache-") as temporary:
+        staged = Path(temporary) / path.name
+        pq.write_table(table, staged, compression="zstd")
+        staged.replace(path)
     return len(table)

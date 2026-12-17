@@ -16,6 +16,7 @@ from disclosure_atlas.connectors.fr_amf_pdmr import (
     FranceAMFPDMR,
     TemplateError,
     find_isin,
+    normalized_view,
     parse_amount,
     parse_template,
     parse_template_date,
@@ -523,6 +524,88 @@ def test_anthropic_provider_requests_structured_output():
 
 # --- Evaluation gate --------------------------------------------------------------------------
 
+def test_evaluation_requires_gold_documents(tmp_path):
+    with pytest.raises(ValueError, match="No labelled filings"):
+        load_gold(tmp_path)
+    with pytest.raises(ValueError, match="No labelled filings"):
+        score(iter(()))
+
+
+@pytest.mark.parametrize("case_id", ["", "  ", 42, None, "case-1"])
+def test_gold_cases_need_distinct_nonblank_ids(tmp_path, case_id):
+    labels = parse_template(amf_text()).model_dump(mode="json")
+    for index, value in enumerate(("case-1", case_id)):
+        (tmp_path / f"{index}.json").write_text(json.dumps({"id": value, "text": "fixture", "labels": labels}))
+    with pytest.raises(ValueError, match="filing ID"):
+        load_gold(tmp_path)
+
+
+@pytest.mark.parametrize(("expected", "actual"), [(True, 1), (0, False), (False, 0.0), (1.0, True)])
+def test_evaluation_distinguishes_normalized_flags_from_numbers(expected, actual):
+    from disclosure_atlas.extraction.evaluation import GoldCase
+
+    labels = parse_template(amf_text())
+    case = GoldCase("fixture", "fixture", labels, {"closely_associated": expected})
+    report = score([(case, labels)], normalize=lambda _: {"closely_associated": actual})
+    field = report.fields["normalized.closely_associated"]
+    assert (field.tp, field.fp, field.fn) == (0, 1, 1)
+    assert report.errors == [("fixture", "normalized.closely_associated", expected, actual)]
+    assert not score([(case, labels)], normalize=lambda _: case.normalized).errors
+
+
+@pytest.mark.parametrize("extra", [
+    '"id": "another",',
+    '"normalized": {"closely_associated": true, "closely_associated": false},',
+])
+def test_gold_cases_reject_duplicate_json_keys_at_any_depth(tmp_path, extra):
+    labels = parse_template(amf_text()).model_dump_json()
+    raw = f'{{{extra} "id": "example", "text": "fixture", "labels": {labels}}}'
+    (tmp_path / "ambiguous.json").write_text(raw, encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate JSON key.*ambiguous.json"):
+        load_gold(tmp_path)
+
+
+@pytest.mark.parametrize("normalized", [
+    "null", "[]", '{"flag": NaN}', '{"price": 1e500}', '{"x": [1]}', '{" ": null}',
+])
+def test_gold_normalized_labels_must_be_finite_scalar_fields(tmp_path, normalized):
+    labels = parse_template(amf_text()).model_dump_json()
+    raw = f'{{"id": "sample", "text": "fixture", "labels": {labels}, "normalized": {normalized}}}'
+    (tmp_path / "bad.json").write_text(raw, encoding="utf-8")
+    with pytest.raises(ValueError, match="normalized.*bad.json"):
+        load_gold(tmp_path)
+
+
+def test_evaluation_errors_preserve_dates_in_json():
+    from disclosure_atlas.extraction.evaluation import GoldCase
+
+    labels = parse_template(amf_text())
+    predicted = labels.model_copy(deep=True)
+    predicted.transactions[0].transaction_date = date(2001, 1, 1)
+    case = GoldCase("fixture", "fixture", labels, {})
+    report = score([(case, predicted)])
+    errors = json.loads(json.dumps(report.to_json()))["errors"]
+    assert errors == [["fixture", "transactions[0].transaction_date",
+                       labels.transactions[0].transaction_date.isoformat(), "2001-01-01"]]
+
+
+@pytest.mark.parametrize(("title", "expected"), [
+    ("Directeur Général des Fonctions Centrales et membre du Directoire", "executive"),
+    ("Directrice générale des fonctions support", "executive"),
+    ("PRESIDENT DIRECTEUR GENERAL DE NORD, FILIALE DIRECTE DE L'EMETTEUR", "executive"),
+    ("Directrice générale de Sud, filiale du groupe", "executive"),
+    ("Président-Directeur général de Exemple Industries", "ceo"),
+    ("Directeur général, administrateur de la filiale", "ceo"),
+    ("Directeur général de Exemple Industries, filiale du groupe Nord", "ceo"),
+    ("Directeur général des fonctions centrales ; CEO", "ceo"),
+])
+def test_issuer_role_distinguishes_functional_and_subsidiary_titles(title, expected):
+    from disclosure_atlas.connectors.fr_amf_pdmr import normalized_view
+
+    filing = parse_template(amf_text()).model_copy(update={"declarant_position": title})
+    assert normalized_view(filing)["pdmr_role"] == expected
+
+
 def test_gold_set_has_no_real_names_and_enough_filings():
     gold = load_gold(EVAL_DIR / "gold")
     assert len(gold) >= 50
@@ -534,14 +617,14 @@ def test_gold_set_has_no_real_names_and_enough_filings():
 def test_deterministic_parser_meets_the_evaluation_gate():
     """CI gate (docs/decisions/0003): field-level precision and recall on the hand-verified gold set."""
     gold = load_gold(EVAL_DIR / "gold")
-    report = score([(case, parse_template(case.text)) for case in gold])
+    report = score([(case, parse_template(case.text)) for case in gold], normalize=normalized_view)
     baseline = json.loads((EVAL_DIR / "baseline.json").read_text())
     assert report.micro_precision >= 0.99 and report.micro_recall >= 0.99, report.summary()
-    for name, field in report.fields.items():
-        floor = baseline["fields"].get(name)
-        if floor:
-            assert field.precision >= floor["precision"] - 1e-9, f"{name} precision regressed"
-            assert field.recall >= floor["recall"] - 1e-9, f"{name} recall regressed"
+    for name, floor in baseline["fields"].items():
+        assert name in report.fields, f"{name} missing from evaluation"
+        field = report.fields[name]
+        assert field.precision >= floor["precision"] - 1e-9, f"{name} precision regressed"
+        assert field.recall >= floor["recall"] - 1e-9, f"{name} recall regressed"
 
 
 @pytest.mark.network

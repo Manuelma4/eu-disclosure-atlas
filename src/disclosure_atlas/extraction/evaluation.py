@@ -40,13 +40,39 @@ class GoldCase:
     notes: str = ""
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"Duplicate JSON key {key!r}")
+        fields[key] = value
+    return fields
+
+
 def load_gold(folder: Path | str) -> list[GoldCase]:
     cases = []
+    seen: set[str] = set()
     for path in sorted(Path(folder).glob("*.json")):
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        cases.append(GoldCase(id=raw["id"], text=raw["text"], labels=ExtractedFiling.model_validate(raw["labels"]),
-                              normalized=raw.get("normalized", {}), sha256=raw.get("sha256"),
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+        except ValueError as exc:
+            raise ValueError(f"{exc} in {path.name}") from exc
+        case_id = raw.get("id")
+        if not isinstance(case_id, str) or not case_id.strip() or case_id in seen:
+            raise ValueError(f"Expected a unique, nonblank filing ID in {path.name}")
+        normalized = raw.get("normalized", {})
+        if not isinstance(normalized, dict) or any(
+            not key.strip() or isinstance(value, (list, dict))
+            or (isinstance(value, float) and not math.isfinite(value))
+            for key, value in normalized.items()
+        ):
+            raise ValueError(f"Expected finite scalar normalized labels in {path.name}")
+        seen.add(case_id)
+        cases.append(GoldCase(id=case_id, text=raw["text"], labels=ExtractedFiling.model_validate(raw["labels"]),
+                              normalized=normalized, sha256=raw.get("sha256"),
                               notes=raw.get("notes", "")))
+    if not cases:
+        raise ValueError(f"No labelled filings in {folder}")
     return cases
 
 
@@ -69,6 +95,9 @@ def flatten(value: Any, prefix: str = "") -> dict[str, Any]:
 
 
 def same(gold: Any, predicted: Any) -> bool:
+    # A normalized flag must remain boolean even though Python equates True with 1.
+    if isinstance(gold, bool) or isinstance(predicted, bool):
+        return gold is predicted
     if isinstance(gold, float) or isinstance(predicted, float):
         try:
             return math.isclose(float(gold), float(predicted), rel_tol=1e-9, abs_tol=1e-9)
@@ -130,13 +159,14 @@ class Report:
             "micro": {"precision": self.micro_precision, "recall": self.micro_recall},
             "fields": {name: {"tp": s.tp, "fp": s.fp, "fn": s.fn, "precision": s.precision, "recall": s.recall}
                        for name, s in sorted(self.fields.items())},
-            "errors": [list(e) for e in self.errors],
+            "errors": [[value.isoformat() if isinstance(value, date) else value for value in error]
+                       for error in self.errors],
         }
 
 
 def score(pairs: Iterable[tuple[GoldCase, Prediction]],
           normalize: Callable[[ExtractedFiling], dict[str, Any]] | None = None) -> Report:
-    """Score predictions; with ``normalize``, also score the normalized values against ``case.normalized``."""
+    """Score predictions against a nonempty labelled set, including normalized fields when requested."""
     report = Report()
     for case, predicted in pairs:
         report.documents += 1
@@ -162,4 +192,6 @@ def score(pairs: Iterable[tuple[GoldCase, Prediction]],
                 s.fn += 1
             if p is not None or g is not None:
                 report.errors.append((case.id, key, g, p))
+    if not report.documents:
+        raise ValueError("No labelled filings to evaluate")
     return report

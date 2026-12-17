@@ -18,11 +18,13 @@ import hashlib
 import math
 import os
 import random
+import re
 import threading
 import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Protocol
 
 import pyarrow as pa
@@ -134,11 +136,11 @@ class YFinanceProvider:
             currency = (ticker.history_metadata or {}).get("currency")
         bars = []
         for index, row in frame.iterrows():
-            close = row.get("Close")
-            if close is None or math.isnan(close):
+            close = _num(row.get("Close"))
+            if close is None:
                 continue
             bars.append(Bar(date=index.date(), open=_num(row.get("Open")), high=_num(row.get("High")),
-                            low=_num(row.get("Low")), close=float(close), volume=_num(row.get("Volume"))))
+                            low=_num(row.get("Low")), close=close, volume=_num(row.get("Volume"))))
         return Listing(listing.ticker, currency or listing.currency, listing.exchange), bars
 
 
@@ -190,9 +192,9 @@ def _home_ccy(isin: str) -> str:
 def _num(value: object) -> float | None:
     try:
         number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    return None if math.isnan(number) else number
+    return number if math.isfinite(number) else None
 
 
 def provider_from_env() -> PriceProvider:
@@ -207,6 +209,13 @@ def provider_from_env() -> PriceProvider:
         if choice == "yfinance":
             raise
         return NoPrices()
+
+
+def _cache_isin(isin: str) -> str:
+    isin = isin.upper()
+    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
+        raise ValueError("Invalid price cache ISIN")
+    return isin
 
 
 class PriceStore:
@@ -226,10 +235,10 @@ class PriceStore:
             return self._locks.setdefault(isin, threading.Lock())
 
     def path(self, isin: str) -> Path:
-        return self.folder / f"{isin}.parquet"
+        return self.folder / f"{_cache_isin(isin)}.parquet"
 
     def get(self, isin: str, start: date, end: date | None = None) -> PriceHistory:
-        isin = isin.upper()
+        isin = _cache_isin(isin)
         end = end or date.today()
         with self._lock(isin):
             cached = self._read(isin)
@@ -262,27 +271,45 @@ class PriceStore:
         table = pa.Table.from_pylist([b.__dict__ for b in bars], schema=SCHEMA)
         table = table.replace_schema_metadata({f"atlas.{k}": v for k, v in meta.items()})
         self.folder.mkdir(parents=True, exist_ok=True)
-        tmp = self.path(isin).with_suffix(".tmp")
-        pq.write_table(table, tmp, compression="zstd")
-        tmp.replace(self.path(isin))
+        destination = self.path(isin)
+        with TemporaryDirectory(dir=self.folder, prefix=".price-cache-") as directory:
+            staged = Path(directory) / destination.name
+            pq.write_table(table, staged, compression="zstd")
+            staged.replace(destination)
         return PriceHistory(isin=isin, listing=listing, provider=self.provider.name, fetched_at=fetched_at, bars=bars)
 
     def _read(self, isin: str) -> PriceHistory | None:
         path = self.path(isin)
         if not path.exists():
             return None
-        table = pq.read_table(path)
-        meta = {k.decode().removeprefix("atlas."): v.decode() for k, v in (table.schema.metadata or {}).items()}
+        try:
+            table = pq.read_table(path)
+        except pa.ArrowInvalid:
+            # A damaged cache cannot supply stale prices. Refresh it without deleting the old file first.
+            return None
+        fields = {b"ticker", b"currency", b"exchange", b"provider"}
+        meta = {}
+        fetched_at = None
+        for key, value in (table.schema.metadata or {}).items():
+            field = key.removeprefix(b"atlas.")
+            if field == b"fetched_at":
+                try:
+                    fetched_at = datetime.fromisoformat(value.decode("utf-8"))
+                except ValueError:
+                    fetched_at = None
+            elif field in fields:
+                meta[field.decode("ascii")] = value.decode("utf-8")
         listing = (
             Listing(ticker=meta["ticker"], currency=meta.get("currency") or None, exchange=meta.get("exchange") or None)
             if meta.get("ticker")
             else None
         )
-        fetched = meta.get("fetched_at")
+        if fetched_at is not None and fetched_at.utcoffset() is None:
+            fetched_at = None
         return PriceHistory(
             isin=isin,
             listing=listing,
             provider=meta.get("provider", self.provider.name),
-            fetched_at=datetime.fromisoformat(fetched) if fetched else None,
+            fetched_at=fetched_at,
             bars=[Bar(**row) for row in table.to_pylist()],
         )

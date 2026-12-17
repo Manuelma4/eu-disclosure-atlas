@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,54 @@ import (
 )
 
 const lei = "549300EXAMPLE0000155"
+
+func TestDecodeRequiresOneCompleteJSONBody(t *testing.T) {
+	const bodyJSON = `{"name":"Example"}`
+	const limit = 64 << 10
+	for _, tc := range []struct {
+		name   string
+		suffix string
+		valid  bool
+	}{
+		{"whitespace", " \n\t", true},
+		{"second document", " {}", false},
+		{"trailing garbage", " unexpected", false},
+		{"exact size limit", strings.Repeat(" ", limit-len(bodyJSON)), true},
+		{"one byte over the limit", strings.Repeat(" ", limit-len(bodyJSON)+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/v1/watchlists", strings.NewReader(bodyJSON+tc.suffix))
+			w := httptest.NewRecorder()
+			var body struct {
+				Name string `json:"name"`
+			}
+			if accepted := decode(w, r, &body); accepted != tc.valid {
+				t.Fatalf("decode accepted = %v, want %v", accepted, tc.valid)
+			}
+			if !tc.valid && w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d", w.Code, http.StatusBadRequest)
+			}
+			if tc.valid && body.Name != "Example" {
+				t.Fatalf("name = %q", body.Name)
+			}
+		})
+	}
+}
+
+func TestCreateWatchlistRejectsTrailingDataBeforeStoreAccess(t *testing.T) {
+	issuer := testutil.NewIssuer(t)
+	a := New(Config{}, nil, issuer.Verifier(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	mux := http.NewServeMux()
+	a.Routes(mux)
+
+	r := httptest.NewRequest(http.MethodPost, "/v1/watchlists", strings.NewReader(`{"name":"Example"} {}`))
+	r.Header.Set("Authorization", "Bearer "+issuer.Token(t, "alice", []string{"alerts:write"}, nil))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
+	}
+}
 
 type client struct {
 	t     *testing.T
@@ -53,6 +102,28 @@ func setup(t *testing.T) (*httptest.Server, *testutil.Issuer) {
 	srv := httptest.NewServer(a.CORS(mux))
 	t.Cleanup(srv.Close)
 	return srv, issuer
+}
+
+func TestRuleCountryFilters(t *testing.T) {
+	email := "alerts@example.test"
+	for _, country := range []string{"12", "S1", " S", "é", "SWE", ""} {
+		t.Run(country, func(t *testing.T) {
+			in := ruleInput{Name: "Country filter", Email: &email, Countries: []string{country}}
+			if msg := in.validate(); msg == "" {
+				t.Fatalf("accepted invalid country filter %q", country)
+			}
+		})
+	}
+	in := ruleInput{Name: "Country filter", Email: &email, Countries: []string{"se", "Fr", "DE"}}
+	if msg := in.validate(); msg != "" {
+		t.Fatalf("valid country filters: %s", msg)
+	}
+	want := []string{"SE", "FR", "DE"}
+	for i, country := range in.Countries {
+		if country != want[i] {
+			t.Errorf("country %d: got %q, want %q", i, country, want[i])
+		}
+	}
 }
 
 func TestAuthentication(t *testing.T) {

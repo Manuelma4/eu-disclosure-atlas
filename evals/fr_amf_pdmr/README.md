@@ -33,8 +33,8 @@ python evals/fr_amf_pdmr/run_eval.py --update-baseline     # accept new determin
   rendering of every number, date and identifier). The review found and fixed five parser or vocabulary
   defects before the baseline was set (a free-text amendment read as an initial notification, the reference
   ISIN applied to depositary receipts, `CONSEILD'ADMINISTRATION` without a space, contributions in kind and
-  "donation à" without a direction, French mandatory convertibles). Four labels remain where the right answer
-  needs judgment the rules do not have; they are recorded as known errors (see below).
+  "donation à" without a direction, French mandatory convertibles). The original baseline recorded four normalization errors.
+  The deterministic results below track the two remaining cases.
 
 Because the labels were drafted from the parser's output and then corrected by hand, a perfect extraction
 score means "no disagreement found by a careful reader", not an independent double annotation. The value of
@@ -51,7 +51,8 @@ are not scored. The CI gate requires micro precision and recall of at least 0.99
 
 ### Deterministic parser (`fr_amf_pdmr@1`)
 
-60 filings, 0 unread, micro precision **0.9980**, micro recall **0.9980**, 0.3 ms per filing.
+16 December 2026 · 60 filings, 0 unread, micro precision **0.9990**, micro recall **0.9990**.
+The original baseline and the earlier LLM results are unchanged. This rerun used only the deterministic parser.
 
 | Field | Precision | Recall | TP | FP | FN | vs baseline |
 |---|---:|---:|---:|---:|---:|---|
@@ -65,7 +66,7 @@ are not scored. The CI gate requires micro precision and recall of at least 0.99
 | `linked_pdmr_name` | 1.000 | 1.000 | 28 | 0 | 0 | = |
 | `normalized.closely_associated` | 1.000 | 1.000 | 60 | 0 | 0 | = |
 | `normalized.notifier_is_legal_entity` | 0.983 | 0.983 | 59 | 1 | 1 | = |
-| `normalized.pdmr_role` | 0.967 | 0.967 | 58 | 2 | 2 | = |
+| `normalized.pdmr_role` | 1.000 | 1.000 | 60 | 0 | 0 | improved |
 | `normalized.transactions.direction` | 1.000 | 1.000 | 80 | 0 | 0 | = |
 | `normalized.transactions.instrument_type` | 1.000 | 1.000 | 80 | 0 | 0 | = |
 | `normalized.transactions.isin` | 1.000 | 1.000 | 77 | 0 | 0 | = |
@@ -88,14 +89,16 @@ Errors (gold vs predicted):
 
 - `fr-amf-009` `normalized.transactions[0].on_venue`: gold `False`, predicted `True`
 - `fr-amf-020` `normalized.notifier_is_legal_entity`: gold `True`, predicted `False`
-- `fr-amf-039` `normalized.pdmr_role`: gold `'executive'`, predicted `'ceo'`
-- `fr-amf-049` `normalized.pdmr_role`: gold `'executive'`, predicted `'ceo'`
 
-The four errors are judgment calls, all in the normalization layer, not in reading the document:
+Both remaining errors concern normalization.
 - `fr-amf-009`: the "venue" is a bank and registrar; the rules only recognise explicit off-venue wording.
 - `fr-amf-020`: a legal entity whose name carries no legal form; the name heuristic cannot tell.
-- `fr-amf-039`, `fr-amf-049`: "Directeur Général des Fonctions Centrales" and the CEO of a subsidiary are
-  executives of the issuer, not its CEO.
+
+The AMF connector now treats “Directeur Général des Fonctions Centrales” in `fr-amf-039` and the
+explicit subsidiary appointment in `fr-amf-049` as executive roles. An appointment naming the issuer
+itself retains its CEO classification even when the issuer is a subsidiary. The name comparison
+normalizes whitespace, Unicode and case. It does not resolve company aliases. These examples informed
+the rule, so the improved score describes this regression set only.
 
 ### LLM fallback, local model (`llm:qwen3.5:9b@fr-amf-1`)
 

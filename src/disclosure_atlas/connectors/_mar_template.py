@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import io
+import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -163,9 +164,10 @@ def to_number(token: str, nordic: bool) -> float | None:
     elif "." in token and nordic and re.fullmatch(r"-?\d{1,3}(\.\d{3})+", token):
         token = token.replace(".", "")
     try:
-        return float(token)
+        value = float(token)
     except ValueError:
         return None
+    return value if math.isfinite(value) else None
 
 
 def amount(text: str, nordic: bool) -> tuple[float | None, str | None]:

@@ -105,6 +105,68 @@ def test_datapackage(lake, tmp_path):
     assert any(s["title"].startswith("European Central Bank") for s in package["sources"])
 
 
+def test_freshness_changes_immediately_after_the_configured_elapsed_time():
+    from datetime import timedelta
+
+    from disclosure_atlas.publish.quality import STALE_AFTER_DAYS, _source_summary
+
+    with duckdb.connect() as connection:
+        connection.execute("""CREATE TABLE net_short_positions (
+            source VARCHAR, published_at TIMESTAMPTZ, position_date DATE, fetched_at TIMESTAMPTZ,
+            holder_name VARCHAR DEFAULT 'Example', holder_is_natural_person BOOLEAN DEFAULT false)""")
+        threshold = NOW - timedelta(days=STALE_AFTER_DAYS)
+        connection.executemany("INSERT INTO net_short_positions (source, published_at, position_date, fetched_at) "
+                               "VALUES (?, ?, ?, ?)", [
+            ("exactly_on_boundary", threshold, threshold.date(), NOW),
+            ("one_second_over", threshold - timedelta(seconds=1), threshold.date(), NOW),
+            ("fetched_fallback", None, threshold.date(), threshold - timedelta(seconds=1)),
+        ])
+        rows, violations = _source_summary(connection, Dataset.NET_SHORT_POSITIONS, NOW)
+        assert violations == 0
+        result = {row["source"]: (row["age_days"], row["stale"]) for row in rows}
+    assert result == {
+        "exactly_on_boundary": (STALE_AFTER_DAYS, False),
+        "one_second_over": (STALE_AFTER_DAYS, True),
+        "fetched_fallback": (STALE_AFTER_DAYS, True),
+    }
+
+
+def test_quality_report_counts_all_sources_without_a_separate_count(lake):
+    from disclosure_atlas.publish.quality import quality_report
+
+    with lake.connect() as con:
+        con.execute("CREATE TEMP TABLE extra AS SELECT * FROM net_short_positions LIMIT 1")
+        con.execute("UPDATE extra SET source = 'another', published_at = NULL")
+        con.execute("CREATE TEMP TABLE net_short_positions AS SELECT * FROM net_short_positions UNION ALL FROM extra")
+        con.execute("UPDATE net_short_positions SET holder_name = 'Example', holder_is_natural_person = NULL")
+        report = quality_report(con, NOW)
+    shorts = report["datasets"]["net_short_positions"]
+    assert shorts["privacy"] == {"natural_person_holder_not_pseudonymized": 4}
+    assert all("violations" not in row for row in shorts["freshness"])
+    assert shorts["rows"] == 4
+    assert {row["source"]: row["rows"] for row in shorts["freshness"]} == {"another": 1, "se_fi_shorts": 3}
+
+
+def test_quality_report_counts_mixed_holder_classifications_across_sources(lake):
+    from disclosure_atlas.publish.quality import quality_report
+
+    with lake.connect() as con:
+        con.execute("""
+            CREATE TEMP TABLE net_short_positions AS
+            SELECT seed.* REPLACE (s AS source, name AS holder_name, person AS holder_is_natural_person)
+            FROM (SELECT * FROM net_short_positions LIMIT 1) seed
+            CROSS JOIN (VALUES
+                ('first', 'p_0123456789abcdef0123', true),
+                ('first', 'p_0123456789ABCDEF0123', NULL),
+                ('second', NULL, true),
+                ('second', 'Example', false)
+            ) holders(s, name, person)
+        """)
+        shorts = quality_report(con, NOW)["datasets"]["net_short_positions"]
+    assert shorts["privacy"] == {"natural_person_holder_not_pseudonymized": 2}
+    assert {row["source"]: row["rows"] for row in shorts["freshness"]} == {"first": 2, "second": 2}
+
+
 def test_quality_report(lake, tmp_path):
     out = tmp_path / "release"
     publish(lake, out, now=NOW)
@@ -124,6 +186,29 @@ def test_quality_report(lake, tmp_path):
     assert json.loads((out / "badge.json").read_text())["color"] == "orange"
 
 
+@pytest.mark.parametrize("role", ["holder", "notifier"])
+def test_release_privacy_rejects_names_with_unknown_classification(lake, tmp_path, ctx, role):
+    # Simulate incomplete silver records that bypassed model validation.
+    if role == "holder":
+        record = short("unknown").model_copy(update={"holder_is_natural_person": None})
+        dataset = Dataset.NET_SHORT_POSITIONS
+        check = "natural_person_holder_not_pseudonymized"
+    else:
+        connector = SwedenFIPDMR(http=object())
+        doc = fi_doc([fi_row()], fetched_at=FETCHED)
+        original = next(iter(connector.parse(doc, ctx)))
+        record = original.model_copy(update={
+            "record_id": "unknown", "notifier_is_legal_entity": None, "notifier_name": "Example Name",
+        })
+        dataset = Dataset.INSIDER_TRANSACTIONS
+        check = "notifier_name_of_natural_person"
+    lake.write_silver(dataset, record.source, [record])
+    out = tmp_path / "release"
+    with pytest.raises(PrivacyCheckFailed, match=check):
+        publish(lake, out, now=NOW)
+    assert not out.exists()
+
+
 def test_duplicates_by_business_key(lake, tmp_path):
     lake.write_silver(Dataset.NET_SHORT_POSITIONS, "se_fi_shorts", [short("s1-again")])
     publish(lake, tmp_path / "release", now=NOW)
@@ -133,9 +218,11 @@ def test_duplicates_by_business_key(lake, tmp_path):
     }
 
 
-def test_release_refused_when_a_natural_person_is_named(lake, tmp_path):
+@pytest.mark.parametrize("name", ["Jane Example", "p_", "p_Example", "p_" + "0" * 19, "p_" + "0" * 21,
+                                  "p_" + "g" * 20, "p_" + "0" * 20 + " Example"])
+def test_release_requires_a_complete_natural_person_pseudonym(lake, tmp_path, name):
     lake.write_silver(Dataset.NET_SHORT_POSITIONS, "se_fi_shorts", [
-        short("leak", holder_name="Jane Example", holder_is_natural_person=True, holder_lei=None),
+        short("leak", holder_name=name, holder_is_natural_person=True, holder_lei=None),
     ])
     with pytest.raises(PrivacyCheckFailed, match="natural_person_holder_not_pseudonymized"):
         publish(lake, tmp_path / "release", now=NOW)
@@ -153,6 +240,24 @@ def test_empty_lake_release(tmp_path):
     release = publish(Lake(tmp_path / "lake"), tmp_path / "release", now=NOW)
     assert release.rows == {"insider_transactions": 0, "net_short_positions": 0}
     assert json.loads((tmp_path / "release" / "badge.json").read_text())["color"] == "brightgreen"
+
+
+@pytest.mark.parametrize(("options", "diagnostic"), [
+    (["--as-of", "0"], "--as-of requires --out"),
+    (["--out", "release", "--backfill"], "--backfill"),
+])
+def test_cli_rejects_mixed_publish_options(options, diagnostic, monkeypatch, tmp_path, capsys):
+    def unexpected_lake(*args):
+        pytest.fail("Invalid publish options opened the lake")
+
+    monkeypatch.setattr("disclosure_atlas.cli.Lake", unexpected_lake)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        main(["publish", *options])
+
+    assert error.value.code == 2
+    assert diagnostic in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_cli_publish_out(lake, tmp_path, capsys):
@@ -176,6 +281,30 @@ def test_release_script_dry_run(lake, tmp_path):
     assert "## Data-quality report" in notes and "/insider_transactions.parquet'" in notes
 
 
+@pytest.mark.parametrize("arguments, option", [
+    (["--out", "--dry-run"], "--out"),
+    (["--lake", "--help"], "--lake"),
+    (["--as-of"], "--as-of"),
+    (["--out", ""], "--out"),
+])
+def test_release_script_rejects_missing_option_values(tmp_path, arguments, option):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for command in ("gh", "disclosure-atlas"):
+        executable = bin_dir / command
+        executable.write_text("#!/bin/sh\nprintf '%s\\n' \"$0\" >> external-calls\nexit 99\n")
+        executable.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "release-data.sh"), *arguments],
+        cwd=tmp_path, env=env, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 2, result.stderr
+    assert f"{option}: expected a value" in result.stderr
+    assert not (tmp_path / "external-calls").exists()
+    assert not (tmp_path / "dist").exists()
+
+
 def test_every_documented_source_has_terms():
     for source in SOURCE_TERMS:
         assert terms_note(source), f"docs/sources/{source}.md has no Terms row"
@@ -185,3 +314,68 @@ def test_field_descriptions_cover_both_datasets():
     descriptions = field_descriptions()
     assert descriptions["insider_transactions"]["nature_raw"]
     assert descriptions["net_short_positions"]["source"] == descriptions["insider_transactions"]["source"]
+
+
+def test_release_labels_the_snapshot_even_when_ingest_advances_during_connect(lake, tmp_path, monkeypatch):
+    snapshot = lake.current_snapshot()
+    connect = lake.connect
+
+    def connect_and_advance(*, as_of=None):
+        cursor = connect(as_of=as_of)
+        lake.write_silver(Dataset.NET_SHORT_POSITIONS, "se_fi_shorts", [short("after-pin")])
+        return cursor
+
+    monkeypatch.setattr(lake, "connect", connect_and_advance)
+    out = tmp_path / "release"
+    release = publish(lake, out, now=NOW)
+    assert lake.current_snapshot() > snapshot
+    assert release.snapshot_id == snapshot
+    assert release.rows["net_short_positions"] == 3
+    assert pq.read_table(out / "net_short_positions.parquet").num_rows == 3
+    assert json.loads((out / "quality.json").read_text())["snapshot_id"] == snapshot
+
+
+@pytest.mark.parametrize("kind", ["file", "directory", "dangling symlink"])
+def test_release_script_rejects_an_occupied_staging_path(tmp_path, kind):
+    out = tmp_path / "release"
+    target = tmp_path / "missing-target"
+    if kind == "file":
+        out.write_bytes(b"existing output")
+    elif kind == "directory":
+        out.mkdir()
+    else:
+        out.symlink_to(target, target_is_directory=True)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for command in ("gh", "disclosure-atlas"):
+        executable = bin_dir / command
+        executable.write_text("#!/bin/sh\ntouch external-call\nexit 99\n")
+        executable.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "release-data.sh"), "--out", str(out), "--dry-run"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 2, result.stderr
+    assert "already exists; pass a new --out folder" in result.stderr
+    assert not (tmp_path / "external-call").exists()
+    assert not target.exists()
+    if kind == "file":
+        assert out.read_bytes() == b"existing output"
+    elif kind == "directory":
+        assert not list(out.iterdir())
+    else:
+        assert out.readlink() == target
+
+
+def test_cli_publish_reports_an_unknown_snapshot_without_writing(lake, tmp_path, capsys):
+    out = tmp_path / "release"
+    try:
+        assert main(["--lake", str(lake.root), "publish", "--out", str(out), "--as-of", "999999"]) == 2
+    finally:
+        lake.close()
+    captured = capsys.readouterr()
+    assert "snapshot 999999 does not exist" in captured.err
+    assert captured.out == ""
+    assert not out.exists()

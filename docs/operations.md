@@ -35,17 +35,79 @@ If another PostgreSQL already listens on port 5432, publish the container elsewh
 `ATLAS_PG_PORT=55432 docker compose ...` and use `port=55432` in `ATLAS_CATALOG`. The `-p` project name keeps
 your containers apart from other checkouts that use the same compose file.
 
-### 2. Migrate an existing Parquet lake
-
-Lakes created before DuckLake keep silver as Parquet files under `<lake>/silver/`. Load them once:
+For an existing Parquet lake, rehearse the migration on a copy as described in
+section 2 before loading the PostgreSQL catalog. With the catalog configured
+and the source verified, run the following from the project root.
 
 ```bash
-disclosure-atlas --lake lake migrate-lake      # one DuckLake commit per file; re-running skips migrated files
-disclosure-atlas --lake lake snapshots         # snapshot ids, usable as ?as_of= in the API
-disclosure-atlas --lake lake stats             # same gold numbers as before the migration
+disclosure-atlas --lake lake migrate-lake
+disclosure-atlas --lake lake snapshots --last 5
+disclosure-atlas --lake lake stats
 ```
 
-The Parquet files are left in place; delete `<lake>/silver/` once you are satisfied.
+The migration prints loaded row counts, the catalog backend and the snapshot ID.
+It omits connection options and the configured storage location.
+The snapshot count defaults to 20 and must be at least 1.
+
+#### Inspect a copy of a local catalog
+
+A DuckDB-file catalog stores the data path used at creation. Pointing
+`--lake` at a different directory selects a different default data path.
+For local inspection, keep `ATLAS_DATA_PATH` set to the catalog's recorded
+absolute path, including its trailing slash.
+
+Run the following with the Python environment active and an inactive
+synthetic lake that uses its default `data/` directory.
+
+```bash
+(
+  set -eu
+  source_lake=$(cd /path/to/inactive-synthetic-lake && pwd -P)
+  scratch=$(mktemp -d)
+  cp "$source_lake/catalog.ducklake" "$scratch/catalog.ducklake"
+  unset ATLAS_CATALOG
+  ATLAS_DATA_PATH="$source_lake/data/" \
+    python -m disclosure_atlas.cli --lake "$scratch" snapshots --last 5
+)
+```
+
+The listing reads the copied metadata catalog. The catalog still refers to the
+original data directory. This example is for inspecting snapshot IDs. For a
+lake initialized with a custom local data directory, use its recorded path.
+
+### 2. Migrate an existing Parquet lake
+
+Lakes created before DuckLake store silver Parquet under
+`<lake>/silver/<dataset>/<source>/`. Rehearse the migration on a separate local
+copy, with no other process opening its catalog. Record the source row totals
+before starting. Adjust `legacy_silver` if the old lake is elsewhere. The
+commands copy it to a fresh ignored directory under `lake/` and clear the
+catalog and data-path overrides in a subshell.
+
+```bash
+(
+  set -eu
+  unset ATLAS_CATALOG ATLAS_DATA_PATH ATLAS_SNAPSHOT_PUBLISHER
+  legacy_silver="lake/silver"
+  test -d "$legacy_silver"
+  mkdir -p lake
+  rehearsal="$(mktemp -d lake/atlas-migration.XXXXXX)"
+  cp -R "$legacy_silver" "$rehearsal/silver"
+  printf 'Rehearsal lake: %s\n' "$rehearsal"
+  disclosure-atlas --lake "$rehearsal" migrate-lake
+  disclosure-atlas --lake "$rehearsal" snapshots
+  disclosure-atlas --lake "$rehearsal" stats
+  disclosure-atlas --lake "$rehearsal" migrate-lake
+)
+```
+
+Compare the initial load and gold counts with the copied data, accounting for
+the views' deduplication. The second migration should report zero loaded rows.
+Each Parquet file commits separately. The catalog records the migrated relative
+path, so a later run skips that path even if the file's contents changed. Keep
+the source tree fixed during migration and retain it for verification. On a
+partial failure, inspect the snapshots before resuming against the same copy
+and catalog. Original Parquet files remain in place.
 
 ### 3. Run Dagster
 
@@ -56,16 +118,25 @@ export ATLAS_LAKE="$PWD/lake"
 dagster dev                                    # UI on http://127.0.0.1:3000 (the code location is set in pyproject.toml)
 ```
 
-What you get, for every registered connector (currently `se_fi_pdmr`):
+Dagster builds a chain for each connector discovered by the
+[connector registry](../src/disclosure_atlas/connectors/__init__.py). The Swedish
+`se_fi_pdmr` chain illustrates its assets and schedules.
 
 - assets `bronze/<source>` → `silver/<source>`, partitioned by publication day in the regulator's time zone,
   and the shared `gold/<dataset>` assets, refreshed by the `gold_automation` sensor;
 - schedule `<source>_business_hours` (Sweden: every 5 minutes, 07:00-20:00 Europe/Stockholm, Monday to Friday)
   and `<source>_nightly_settle` (06:30 local, re-ingests yesterday), both running by default;
-- job `lake_maintenance` (weekly, Sunday 03:00 Paris): flushes inlined rows to Parquet and merges small files.
+The shared `lake_maintenance_weekly` schedule runs the `lake_maintenance` job
+on Sunday at 03:00 Paris time. The job flushes inlined rows to Parquet and merges
+small files.
 
-Every step that opens the catalog runs in the `ducklake` concurrency pool; `infra/dagster/dagster.yaml` limits it
-to one, which a DuckDB-file catalog requires. With PostgreSQL you can raise `concurrency.pools.default_limit`.
+Silver writes, gold reads, catalog-backed checks and maintenance share
+Dagster's `ducklake` pool. Bronze fetches write source files and their manifest
+to disk. They run outside this pool. The shipped `infra/dagster/dagster.yaml`
+sets a default pool limit of one and a separate cap of four concurrent runs.
+Keep the pool limit at one with a DuckDB-file catalog. When the API or CLI
+also needs to open the catalog from another process, use the PostgreSQL setup
+above. Dagster's pool only coordinates Dagster steps.
 
 Re-polling an unchanged day is cheap: bronze stores the response, and silver skips documents whose SHA-256 was
 already committed by the same parser version (recorded in each snapshot's commit info). Bumping a connector's
@@ -86,7 +157,9 @@ connector also keeps its own politeness rules (one request per second per host),
 source is slow by design.
 
 The pipeline-free path still works: `disclosure-atlas ingest se_fi_pdmr --start 2026-04-20` writes the same
-bronze and silver (one commit per document).
+bronze and silver (one commit per document). The publication date limits are inclusive and the start
+date must be on or before the end date. Without `--start`, `--days` defaults to 7 and must be
+positive and fit in the calendar through the selected end date.
 
 ### 5. Check freshness and data quality
 
@@ -113,9 +186,35 @@ The API reports the same through `GET /v1/sources` (`last_published_at`, `last_i
 
 ### 6. Snapshots and time travel
 
-- `X-Atlas-Snapshot` on every API response is the DuckLake snapshot the answer came from.
-- `?as_of=<snapshot>` on `/v1/insider-transactions`, `/v1/insider-transactions/{id}`, `/v1/issuers` and
-  `/v1/issuers/{lei}` answers from that snapshot (cached as immutable); unknown ids return 404.
+Versioned read responses identify their DuckLake snapshot in
+`X-Atlas-Snapshot`. To page through a fixed transaction view, take the
+`snapshot` and `next_cursor` fields from the first response. Reuse the exact
+filters and pass that snapshot as `as_of` on each subsequent page.
+
+For an already-running local API with at least two matching transactions,
+use `curl` and `jq`:
+
+```bash
+(
+  set -eu
+  api="http://127.0.0.1:8000"
+  page=$(curl -fsS --max-time 5 "$api/v1/insider-transactions?limit=1")
+  snapshot=$(printf '%s' "$page" | jq -er '.snapshot')
+  cursor=$(printf '%s' "$page" | jq -r '.next_cursor // empty')
+  if [ -n "$cursor" ]; then
+    curl -fsS --max-time 5 --get "$api/v1/insider-transactions" \
+      --data-urlencode 'limit=1' --data-urlencode "as_of=$snapshot" \
+      --data-urlencode "cursor=$cursor"
+  fi
+)
+```
+
+A null `next_cursor` marks the final page. The pinned response returns the
+same `snapshot` even if newer records were committed. Repeat with the same
+`as_of` on the transaction detail or issuer routes as needed. Unknown snapshot
+IDs return 404. Pinned issuer windows use snapshot time.
+Reference data can still change, so clients must revalidate issuer responses. See [reference data](reference-data.md).
+
 - Each run that commits snapshots publishes `snapshot.committed` events through the configured
   `SnapshotPublisher`. To plug in a broker, implement `publish(event)` and point
   `ATLAS_SNAPSHOT_PUBLISHER=package.module:factory` at a factory taking the lake root.

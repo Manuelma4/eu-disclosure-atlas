@@ -29,6 +29,9 @@ const secretPrefix = "whsec_"
 // Tolerance is how far a webhook-timestamp may be from the receiver's clock (replay protection).
 const Tolerance = 5 * time.Minute
 
+// RFC 6598 shared space is not globally routable and is distinct from RFC 1918.
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
 // NewSecret returns a random signing secret ("whsec_" + base64 of 24 bytes).
 func NewSecret() string {
 	b := make([]byte, 24)
@@ -37,17 +40,25 @@ func NewSecret() string {
 }
 
 func key(secret string) ([]byte, error) {
-	return base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, secretPrefix))
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, secretPrefix))
+	if err == nil && len(decoded) == 0 {
+		return nil, errors.New("signing key is empty")
+	}
+	return decoded, err
 }
 
 // Sign returns the webhook-signature header value.
 func Sign(secret, id string, ts time.Time, body []byte) (string, error) {
+	return signTimestamp(secret, id, strconv.FormatInt(ts.Unix(), 10), body)
+}
+
+func signTimestamp(secret, id, timestamp string, body []byte) (string, error) {
 	k, err := key(secret)
 	if err != nil {
 		return "", fmt.Errorf("invalid secret: %w", err)
 	}
 	mac := hmac.New(sha256.New, k)
-	fmt.Fprintf(mac, "%s.%d.", id, ts.Unix())
+	fmt.Fprintf(mac, "%s.%s.", id, timestamp)
 	mac.Write(body)
 	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)), nil
 }
@@ -66,7 +77,7 @@ func Verify(secret string, header http.Header, body []byte, now time.Time) error
 	if now.Sub(ts) > Tolerance || ts.Sub(now) > Tolerance {
 		return errors.New("webhook-timestamp outside tolerance")
 	}
-	expected, err := Sign(secret, id, ts, body)
+	expected, err := signTimestamp(secret, id, tsRaw, body)
 	if err != nil {
 		return err
 	}
@@ -81,14 +92,17 @@ func Verify(secret string, header http.Header, body []byte, now time.Time) error
 // ValidateURL accepts https URLs (and http when allowInsecure, for local development).
 func ValidateURL(raw string, allowInsecure bool) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return errors.New("webhook URL must be absolute")
+	if err != nil || u.Hostname() == "" {
+		return errors.New("webhook URL must be absolute with a hostname")
 	}
 	if u.Scheme != "https" && !(allowInsecure && u.Scheme == "http") {
 		return errors.New("webhook URL must use https")
 	}
 	if u.User != nil {
 		return errors.New("webhook URL must not contain credentials")
+	}
+	if u.Fragment != "" {
+		return errors.New("webhook URL must not contain a fragment")
 	}
 	return nil
 }
@@ -122,7 +136,7 @@ func (s *Sender) control(_, address string, _ syscall.RawConn) error {
 		return err
 	}
 	ip := addrPort.Addr().Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || sharedAddressSpace.Contains(ip) {
 		return fmt.Errorf("refusing to deliver to non-public address %s", ip)
 	}
 	return nil

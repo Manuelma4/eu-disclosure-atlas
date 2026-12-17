@@ -41,7 +41,7 @@ January 2030. It centralises access to filings, not a harmonised, research-ready
 
 | Surface | What it does | Status |
 |---|---|---|
-| **Website** | Live tape, insider flow, company pages with price charts and insider markers, filings search, an in-browser explorer (DuckDB-WASM + Mosaic), Ctrl/Cmd+K search; English, French, Spanish and German | Live (Next.js 16.4) |
+| **Website** | English interface with a live tape, insider flow, company pages with price charts and insider markers, filings search, an in-browser explorer (DuckDB-WASM + Mosaic), and Ctrl/Cmd+K search | Live (Next.js 16.4) |
 | **REST API `/v1`** | Filings, issuers, statistics; OpenAPI 3.1, cursor pagination, ETags pinned to data snapshots | Live (FastAPI) |
 | **Live stream `/v1/stream`** | Server-sent events for every newly ingested filing, resumable; fanned out from Kafka by a Go gateway | Live |
 | **Open data** | Gold tables as Parquet (`disclosure-atlas export`, `GET /v1/exports`), daily releases next | Partial |
@@ -108,6 +108,10 @@ cd web && npm install && npm run dev                      # http://localhost:300
 cd web && npx playwright test                             # end-to-end tests against a fixture API
 ```
 
+For `watch`, `--lookback` sets how many days before today to include; zero
+selects today only. Repeated polling requires a positive `--every` interval.
+With `--once`, the command runs once and returns without sleeping.
+
 Run the event-driven platform locally (Kafka, PostgreSQL, Keycloak, the Go realtime-gateway and alerts):
 
 ```bash
@@ -120,6 +124,9 @@ cd web && NEXT_PUBLIC_ATLAS_STREAM_URL=http://localhost:8090 npm run dev   # liv
 
 Alert emails land in Mailpit (http://localhost:8025); webhooks can target the dev sink
 (`http://webhook-sink:8099/hook`, received payloads on http://localhost:8099/deliveries).
+The history endpoint returns a JSON array, initially empty, with up to 100 deliveries.
+Configured webhook secrets must decode to a nonempty signing key. During rotation,
+a signature from another valid configured key can still verify.
 
 Query the data directly:
 

@@ -3,8 +3,8 @@
   "documents": 60,
   "unread": [],
   "micro": {
-   "precision": 0.9979736575481256,
-   "recall": 0.9979736575481256
+   "precision": 0.9989868287740629,
+   "recall": 0.9989868287740629
   },
   "fields": {
    "amendment_details": {
@@ -78,11 +78,11 @@
     "recall": 0.9833333333333333
    },
    "normalized.pdmr_role": {
-    "tp": 58,
-    "fp": 2,
-    "fn": 2,
-    "precision": 0.9666666666666667,
-    "recall": 0.9666666666666667
+    "tp": 60,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0
    },
    "normalized.transactions.direction": {
     "tp": 80,
@@ -216,18 +216,6 @@
     "normalized.notifier_is_legal_entity",
     true,
     false
-   ],
-   [
-    "fr-amf-039",
-    "normalized.pdmr_role",
-    "executive",
-    "ceo"
-   ],
-   [
-    "fr-amf-049",
-    "normalized.pdmr_role",
-    "executive",
-    "ceo"
    ]
   ]
  },

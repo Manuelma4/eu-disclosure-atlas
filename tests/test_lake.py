@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import Mock
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -52,14 +53,34 @@ def test_bronze_manifest_records_provenance(tmp_path, ctx):
     assert len(manifest) == 1 and '"sha256"' in manifest[0]
 
 
-def test_export_writes_gold_parquet(tmp_path, ctx):
+def test_export_writes_gold_parquet(tmp_path, ctx, monkeypatch):
     lake = Lake(tmp_path / "lake")
     load(lake, fi_doc([fi_row(), fi_row(Volume="1.0", Status="Cancelled")]), ctx)
-    counts = lake.export(tmp_path / "out")
-    assert counts == {"insider_transactions": 1, "net_short_positions": 0}
-    table = pq.read_table(tmp_path / "out" / "insider_transactions.parquet")
-    assert "is_open_market" in table.column_names and "pdmr_id" in table.column_names
+    native = lake.connect()
+    commands = []
 
+    class RecordingCursor:
+        def execute(self, sql):
+            commands.append(sql)
+            return native.execute(sql)
+
+        def close(self):
+            native.close()
+
+    monkeypatch.setattr(lake, "connect", RecordingCursor)
+    out = tmp_path / "out"
+    try:
+        counts = lake.export(out)
+        assert counts == {"insider_transactions": 1, "net_short_positions": 0}
+        populated = pq.read_table(out / "insider_transactions.parquet")
+        empty = pq.read_table(out / "net_short_positions.parquet")
+        assert "is_open_market" in populated.column_names and "pdmr_id" in populated.column_names
+        assert populated.num_rows == counts["insider_transactions"]
+        assert empty.num_rows == counts["net_short_positions"]
+        assert len(commands) == len(Dataset)
+        assert all(sql.startswith("COPY ") for sql in commands)
+    finally:
+        lake.close()
 
 def test_each_document_is_one_ducklake_snapshot_with_provenance(tmp_path, ctx):
     lake = Lake(tmp_path)
@@ -120,3 +141,25 @@ def test_relative_and_absolute_roots_open_the_same_catalog(tmp_path, monkeypatch
     absolute = Lake(tmp_path / "lake")
     assert absolute.root == relative.root
     assert absolute.connect().execute("SELECT count(*) FROM insider_transactions").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("setup_fails", [False, True])
+def test_connect_only_hands_off_successfully_configured_cursors(tmp_path, monkeypatch, setup_fails):
+    cursor = Mock()
+    engine = Mock(first_snapshot=1)
+    engine.views.return_value = "pinned_test_view"
+    engine.con.cursor.return_value = cursor
+    monkeypatch.setattr(Lake, "_engine", property(lambda _lake: engine))
+    monkeypatch.setattr(Lake, "current_snapshot", lambda _lake: 4)
+
+    lake = Lake(tmp_path)
+    if setup_fails:
+        cursor.execute.side_effect = RuntimeError("search path unavailable")
+        with pytest.raises(RuntimeError, match="search path unavailable"):
+            lake.connect(as_of=2)
+        cursor.close.assert_called_once_with()
+    else:
+        assert lake.connect(as_of=2) is cursor
+        cursor.close.assert_not_called()
+    cursor.execute.assert_called_once_with("SET search_path = 'memory.pinned_test_view'")
+    engine.views.assert_called_once_with(2, lake.fx_path)

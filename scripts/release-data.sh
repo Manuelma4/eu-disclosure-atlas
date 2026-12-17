@@ -23,9 +23,18 @@ DRY_RUN=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --lake) LAKE="$2"; shift 2 ;;
-    --out) OUT="$2"; shift 2 ;;
-    --as-of) AS_OF=(--as-of "$2"); shift 2 ;;
+    --lake|--out|--as-of)
+      if [[ -z "${2-}" || "$2" == -* ]]; then
+        printf '%s: expected a value (prefix paths starting with "-" with "./")\n' "$1" >&2
+        exit 2
+      fi
+      case "$1" in
+        --lake) LAKE="$2" ;;
+        --out) OUT="$2" ;;
+        --as-of) AS_OF=(--as-of "$2") ;;
+      esac
+      shift 2
+      ;;
     --draft) DRAFT=(--draft); shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
@@ -34,7 +43,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 OUT="${OUT:-dist/open-data/$(date -u +%Y%m%dT%H%M%SZ)}"
-if [[ -e "$OUT" ]]; then
+if [[ -e "$OUT" || -L "$OUT" ]]; then
   echo "$OUT already exists; pass a new --out folder" >&2
   exit 2
 fi

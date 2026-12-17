@@ -92,5 +92,6 @@ URLs above always serve the newest data. To build a release folder without the s
 disclosure-atlas publish --out dist/open-data/manual [--as-of 412]
 ```
 
-`disclosure-atlas publish` without `--out` keeps its other role: publishing new gold rows to Kafka (see
-[architecture.md](architecture.md)).
+Run `disclosure-atlas publish` without `--out` to publish gold rows to Kafka. Use `--backfill`
+only for Kafka publishing and `--as-of` with `--out` to select a release snapshot. See the
+[Kafka publishing notes](architecture.md).

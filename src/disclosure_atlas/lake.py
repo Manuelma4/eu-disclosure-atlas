@@ -350,6 +350,20 @@ class Lake:
         finally:
             cur.close()
 
+    def snapshot_time(self, snapshot_id: int) -> datetime:
+        """Return the commit timestamp of one retained snapshot."""
+        cur = self._engine.con.cursor()
+        try:
+            row = cur.execute(
+                f"SELECT snapshot_time FROM {CATALOG}.snapshots() WHERE snapshot_id = ?",
+                [snapshot_id],
+            ).fetchone()
+        finally:
+            cur.close()
+        if row is None or row[0] is None:
+            raise UnknownSnapshot(f"snapshot {snapshot_id} has no retained commit timestamp")
+        return row[0].astimezone(UTC)
+
     def snapshots(self, since: int | None = None) -> list[dict[str, Any]]:
         """Committed snapshots (id, time, changes, author, message, extra info as a dict), oldest first."""
         cur = self._engine.con.cursor()
@@ -396,7 +410,11 @@ class Lake:
             raise UnknownSnapshot(f"snapshot {as_of} does not exist (current: {current})")
         schema = engine.views(snapshot, self.fx_path)
         cur = engine.con.cursor()
-        cur.execute(f"SET search_path = 'memory.{schema}'")
+        try:
+            cur.execute(f"SET search_path = 'memory.{schema}'")
+        except BaseException:
+            cur.close()
+            raise
         return cur
 
     def export(self, out_dir: Path | str) -> dict[str, int]:
@@ -408,8 +426,10 @@ class Lake:
         try:
             for dataset in Dataset:
                 target = _quote(str(out / f"{dataset.value}.parquet"))
-                con.execute(f"COPY (SELECT * FROM {dataset.value}) TO {target} (FORMAT parquet, COMPRESSION zstd)")
-                counts[dataset.value] = con.execute(f"SELECT count(*) FROM {dataset.value}").fetchone()[0]
+                written = con.execute(
+                    f"COPY (SELECT * FROM {dataset.value}) TO {target} (FORMAT parquet, COMPRESSION zstd)"
+                ).fetchone()
+                counts[dataset.value] = written[0]
         finally:
             con.close()
         return counts

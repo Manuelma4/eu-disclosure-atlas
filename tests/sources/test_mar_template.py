@@ -62,6 +62,34 @@ def records(rows, ctx, published=datetime(2026, 10, 20, 7, tzinfo=UTC), nordic=N
     return out
 
 
+def test_template_number_does_not_return_nonfinite_values():
+    assert to_number("9" * 310, nordic=False) is None
+    assert to_number("0", nordic=False) == 0
+    assert to_number("-3,5", nordic=True) == -3.5
+
+
+@pytest.mark.parametrize("value", ['1e309', '-1e309', '"nan"'])
+def test_extraction_rejects_nonfinite_price_volume_at_both_levels(value):
+    import json
+
+    from pydantic import ValidationError
+
+    from disclosure_atlas.extraction.schema import ExtractedTransaction, PriceVolume
+
+    valid = dict(transaction_date=None, venue=None, nature=None, instrument=None, isin=None,
+                 currency="EUR", lines=[dict(price=0, volume=10)], aggregated_price=None,
+                 aggregated_volume=10, linked_to_share_option_programme=None)
+    assert ExtractedTransaction.model_validate(valid).lines[0].price == 0
+    for field in ("price", "volume"):
+        body = '{"price": null, "volume": null}'.replace(f'"{field}": null', f'"{field}": {value}')
+        with pytest.raises(ValidationError, match="finite"):
+            PriceVolume.model_validate_json(body)
+    for field in ("aggregated_price", "aggregated_volume"):
+        body = json.dumps({**valid, field: "NONFINITE"}).replace('"NONFINITE"', value)
+        with pytest.raises(ValidationError, match="finite"):
+            ExtractedTransaction.model_validate_json(body)
+
+
 def test_english_template(ctx):
     (tx,) = records(template_rows(), ctx)
     assert tx.issuer_name == "Eksempel Holding A/S" and tx.issuer_lei == EXAMPLE_LEI

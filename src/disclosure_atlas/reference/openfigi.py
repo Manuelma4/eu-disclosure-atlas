@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
@@ -65,8 +66,10 @@ def primary_index(isin: str, listings: list[dict[str, Any]]) -> int | None:
 
 def parse_mapping(isins: list[str], payload: list[dict[str, Any]], fetched_at: datetime) -> list[dict[str, Any]]:
     """Rows for one mapping response (aligned with the request's jobs). Errored jobs are left out (retried later)."""
+    if len(payload) != len(isins):
+        raise ValueError(f"OpenFIGI response count {len(payload)} does not match {len(isins)} requested jobs")
     records: list[dict[str, Any]] = []
-    for isin, result in zip(isins, payload, strict=False):
+    for isin, result in zip(isins, payload, strict=True):
         listings = result.get("data")
         if listings is None:
             if "warning" in result:  # "No identifier found.": cache the miss
@@ -90,22 +93,25 @@ def parse_mapping(isins: list[str], payload: list[dict[str, Any]], fetched_at: d
     return records
 
 
+def _normalized_isins(isins: Iterable[str]) -> set[str]:
+    return {isin.strip().upper() for isin in isins if len(isin.strip()) == 12}
+
+
 def fetch_listings(
     isins: Iterable[str], http: PoliteClient | None = None, api_key: str | None = None
 ) -> list[dict[str, Any]]:
     batch, interval = LIMITS_WITH_KEY if api_key else LIMITS_WITHOUT_KEY
-    if http is None:
-        http = PoliteClient(min_interval=interval)
-    else:
-        http.min_interval = max(http.min_interval, interval)
+
     headers = {"X-OPENFIGI-APIKEY": api_key} if api_key else None
-    wanted = sorted({isin.strip().upper() for isin in isins if len(isin.strip()) == 12})
+    wanted = sorted(_normalized_isins(isins))
     records: list[dict[str, Any]] = []
-    for start in range(0, len(wanted), batch):
-        chunk = wanted[start : start + batch]
-        jobs = [{"idType": "ID_ISIN", "idValue": isin} for isin in chunk]
-        response = http.post_json(MAPPING_URL, jobs, headers=headers)
-        records += parse_mapping(chunk, response.json(), datetime.now(UTC))
+    with closing(PoliteClient(min_interval=interval)) if http is None else nullcontext(http) as client:
+        client.min_interval = max(client.min_interval, interval)
+        for start in range(0, len(wanted), batch):
+            chunk = wanted[start : start + batch]
+            jobs = [{"idType": "ID_ISIN", "idValue": isin} for isin in chunk]
+            response = client.post_json(MAPPING_URL, jobs, headers=headers)
+            records += parse_mapping(chunk, response.json(), datetime.now(UTC))
     return records
 
 
@@ -114,7 +120,7 @@ def refresh_figi(
 ) -> tuple[int, int]:
     """Map the lake's ISINs (or ``isins``); only uncached ones unless ``refresh``. Returns (ISINs mapped, rows)."""
     path = lake.reference_path("openfigi_listings")
-    wanted = set(isins) if isins is not None else lake_identifiers(lake, ISIN_SQL)
+    wanted = _normalized_isins(isins if isins is not None else lake_identifiers(lake, ISIN_SQL))
     if not refresh:
         wanted -= cached_keys(path, FIGI_SCHEMA, "isin")
     records = fetch_listings(wanted, http, os.environ.get(API_KEY_ENV) or None) if wanted else []

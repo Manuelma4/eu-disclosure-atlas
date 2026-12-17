@@ -35,14 +35,27 @@ type Filing struct {
 
 // Decode parses an event payload, keeping the raw JSON for notifications.
 func Decode(value []byte) (Filing, error) {
-	var f Filing
-	if err := json.Unmarshal(value, &f); err != nil {
-		return f, err
+	var event struct {
+		Filing
+		OpenMarket *bool `json:"open_market"`
 	}
-	if f.ID == "" || f.FirstSeenAt.IsZero() {
-		return f, errors.New("id and first_seen_at are required")
+	if err := json.Unmarshal(value, &event); err != nil {
+		return event.Filing, err
 	}
-	return f, nil
+	if strings.TrimSpace(event.ID) == "" || event.FirstSeenAt.IsZero() {
+		return event.Filing, errors.New("id and first_seen_at are required")
+	}
+	if strings.TrimSpace(event.Country) == "" || strings.TrimSpace(event.Role) == "" || strings.TrimSpace(event.Nature) == "" {
+		return event.Filing, errors.New("country, role and nature are required")
+	}
+	if strings.TrimSpace(event.IssuerName) == "" || strings.TrimSpace(event.Source) == "" || strings.TrimSpace(event.InstrumentType) == "" {
+		return event.Filing, errors.New("issuer_name, source and instrument_type are required")
+	}
+	if event.OpenMarket == nil {
+		return event.Filing, errors.New("open_market must be an explicit boolean")
+	}
+	event.Filing.OpenMarket = *event.OpenMarket
+	return event.Filing, nil
 }
 
 // Natures accepted in rules (models.Nature in the Python package).

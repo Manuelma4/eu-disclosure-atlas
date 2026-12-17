@@ -5,6 +5,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/mail"
@@ -20,6 +21,7 @@ import (
 )
 
 var leiPattern = regexp.MustCompile(`^[0-9A-Z]{18}[0-9]{2}$`)
+var countryCodePattern = regexp.MustCompile(`^[A-Za-z]{2}$`)
 
 // Config holds API behaviour.
 type Config struct {
@@ -105,6 +107,10 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		Problem(w, r, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
+		return false
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		Problem(w, r, http.StatusBadRequest, "JSON body must contain a single document within the size limit")
 		return false
 	}
 	return true
@@ -253,8 +259,8 @@ func (in *ruleInput) validate() string {
 		}
 	}
 	for i, c := range in.Countries {
-		if len(c) != 2 {
-			return "countries are ISO 3166-1 alpha-2 codes"
+		if !countryCodePattern.MatchString(c) {
+			return "country filters must have the two-letter ISO 3166-1 alpha-2 format"
 		}
 		in.Countries[i] = strings.ToUpper(c)
 	}

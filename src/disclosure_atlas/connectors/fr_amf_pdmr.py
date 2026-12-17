@@ -78,6 +78,12 @@ _CURRENCIES = {
 }
 _AMOUNT = re.compile(r"^(-?[\d\s.,']*\d)\s*(.*)$")
 _HEADER = re.compile(r"^\d{4}DD\d+\s")
+# In AMF titles, a functional remit or an explicitly named subsidiary scopes
+# the directorship. Leave any separate issuer-level title for normalize_role.
+_SCOPED_DIRECTOR = re.compile(
+    r"\b(?:pr[ée]sidente?[- ]+)?direct(?:eur|rice)\s+g[ée]n[ée]rale?\s+"
+    r"(?:des\s+fonctions\b|de\s+(?P<company>[^,;\n]+),\s*filiale\b)", re.I,
+)
 _OFF_VENUE = re.compile(
     r"\bhors (de )?(la )?(plate-?forme|plateforme|march[ée])|outside|off[- ]market|over[- ]the[- ]counter|"
     r"gr[ée] [àa] gr[ée]|\bOTC\b",
@@ -593,6 +599,15 @@ class FranceAMFPDMR(Connector):
         private = [name for name in (linked, None if is_entity else declarant) if name]
         public = [issuer, declarant if is_entity else None]
         position = scrub_names(redact_position(filing.declarant_position), private, public)
+        issuer_name = (clean(issuer) or "").casefold()
+
+        def scoped_title(match: re.Match[str]) -> str:
+            company = clean(match["company"])
+            if company and company.casefold() == issuer_name:
+                return match[0]  # The issuer itself can be a subsidiary.
+            return "executive"
+
+        role = normalize_role(_SCOPED_DIRECTOR.sub(scoped_title, filing.declarant_position or ""))
         published_at = _published_at(doc.meta)
         filing_confidence = filing.confidence.model_dump().values() if filing.confidence else []
         for t, tx in enumerate(filing.transactions):
@@ -617,7 +632,7 @@ class FranceAMFPDMR(Connector):
                     issuer_name=issuer,
                     issuer_lei=lei,
                     pdmr_id=pdmr_id,
-                    pdmr_role=normalize_role(filing.declarant_position),
+                    pdmr_role=role,
                     pdmr_role_raw=position,
                     notifier_id=notifier_id,
                     notifier_name=clean(declarant) if is_entity else None,

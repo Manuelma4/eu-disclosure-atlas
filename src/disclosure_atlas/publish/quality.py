@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import duckdb
@@ -29,14 +29,15 @@ BUSINESS_KEYS: dict[Dataset, list[str]] = {
 }
 
 PRIVACY_CHECKS: dict[Dataset, tuple[str, str]] = {
-    # Rows that would expose a natural person's name. A release with any of these is refused.
+    # Unknown classifications must not allow a cleartext name into a release.
     Dataset.INSIDER_TRANSACTIONS: (
         "notifier_name_of_natural_person",
-        "notifier_name IS NOT NULL AND NOT notifier_is_legal_entity",
+        "notifier_name IS NOT NULL AND notifier_is_legal_entity IS NOT TRUE",
     ),
     Dataset.NET_SHORT_POSITIONS: (
         "natural_person_holder_not_pseudonymized",
-        "holder_is_natural_person AND NOT starts_with(holder_name, 'p_')",
+        # privacy.pseudonym emits the prefix and exactly 20 lowercase hexadecimal characters.
+        "holder_is_natural_person IS NOT FALSE AND regexp_full_match(holder_name, 'p_[0-9a-f]{20}') IS NOT TRUE",
     ),
 }
 
@@ -49,18 +50,25 @@ def _rows(con: duckdb.DuckDBPyConnection, sql: str) -> list[dict[str, Any]]:
     return [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
 
 
-def _freshness(con: duckdb.DuckDBPyConnection, dataset: Dataset, now: datetime) -> list[dict[str, Any]]:
+def _source_summary(
+    con: duckdb.DuckDBPyConnection, dataset: Dataset, now: datetime
+) -> tuple[list[dict[str, Any]], int]:
+    """Collect privacy counts in the same scan as source freshness."""
+    _, condition = PRIVACY_CHECKS[dataset]
     data_date = "transaction_date" if dataset is Dataset.INSIDER_TRANSACTIONS else "position_date"
     rows = _rows(con, f"""
         SELECT source, count(*) AS rows, max(published_at) AS last_published_at, max({data_date}) AS last_data_date,
-               max(fetched_at) AS last_fetched_at
+               max(fetched_at) AS last_fetched_at, count(*) FILTER (WHERE {condition}) AS violations
         FROM {dataset.value} GROUP BY source ORDER BY source
     """)
+    violations = 0
     for row in rows:
+        violations += row.pop("violations")
         newest = row["last_published_at"] or row["last_fetched_at"]
-        row["age_days"] = (now - newest).days if newest else None
-        row["stale"] = row["age_days"] is None or row["age_days"] > STALE_AFTER_DAYS
-    return rows
+        elapsed = now - newest if newest is not None else None
+        row["age_days"] = elapsed.days if elapsed is not None else None
+        row["stale"] = elapsed is None or elapsed > timedelta(days=STALE_AFTER_DAYS)
+    return rows, violations
 
 
 def _validity(con: duckdb.DuckDBPyConnection, dataset: Dataset) -> list[dict[str, Any]]:
@@ -103,13 +111,15 @@ def quality_report(con: duckdb.DuckDBPyConnection, now: datetime) -> dict[str, A
     """Quality metrics of the gold tables visible on ``con`` (one snapshot), per dataset and source."""
     datasets: dict[str, Any] = {}
     for dataset in Dataset:
-        name, condition = PRIVACY_CHECKS[dataset]
+        name, _ = PRIVACY_CHECKS[dataset]
+        # Freshness groups every row by source, including rows without a publication time.
+        freshness, violations = _source_summary(con, dataset, now)
         datasets[dataset.value] = {
-            "rows": con.execute(f"SELECT count(*) FROM {dataset.value}").fetchone()[0],
-            "freshness": _freshness(con, dataset, now),
+            "rows": sum(row["rows"] for row in freshness),
+            "freshness": freshness,
             "identifiers": _validity(con, dataset),
             "duplicates": _duplicates(con, dataset),
-            "privacy": {name: con.execute(f"SELECT count(*) FROM {dataset.value} WHERE {condition}").fetchone()[0]},
+            "privacy": {name: violations},
         }
     return {"generated_at": now, "stale_after_days": STALE_AFTER_DAYS, "datasets": datasets}
 
@@ -136,7 +146,8 @@ def quality_markdown(report: dict[str, Any], *, version: str, snapshot_id: int) 
         f"# Data-quality report, release {version}",
         "",
         f"DuckLake snapshot {snapshot_id}, generated {report['generated_at']:%Y-%m-%d %H:%M} UTC. "
-        f"A source is stale when its newest publication is more than {report['stale_after_days']} days old.",
+        f"A source is stale after {report['stale_after_days']} elapsed days from its newest publication "
+        "(or last fetch if a publication timestamp is unavailable). The age column displays whole days.",
     ]
     for dataset, body in report["datasets"].items():
         lines += ["", f"## `{dataset}`: {body['rows']:,} rows", "", "### Freshness", "",
