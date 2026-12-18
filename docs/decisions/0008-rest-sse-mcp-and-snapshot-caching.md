@@ -34,10 +34,10 @@ development dependencies and DuckLake extension available.
 
 ```sh
 python -m pytest -q tests/test_api.py \
-  -k 'cutoff_when_the_clock_crosses or only_the_aggregate_changes or tied_rows_have_stable_order or same_latest_filing or pinned_issuer_windows or pinned_issuer_revalidation or live_etag_changes'
+  -k 'cutoff_when_the_clock_crosses or only_the_aggregate_changes or only_the_annual_late_share_changes or tied_rows_have_stable_order or same_latest_filing or pinned_issuer_windows or pinned_issuer_revalidation or live_etag_changes'
 ```
 
-The ten selected cases use synthetic filings and a local DuckLake catalog.
+The eleven selected cases use synthetic filings and a local DuckLake catalog.
 They exercise ties in issuer and overview queries, a clock crossing within a
 single overview request, and a change to a live response at a fixed snapshot.
 An unchanged conditional request returns an empty HTTP 304. A changed live
@@ -60,3 +60,9 @@ total falls from EUR 136 to EUR 135. Both lists and the snapshot stay identical.
 The previous ETag must now return the same body as an unconditional GET. The
 new ETag can return an empty 304. The overview still reads the totals, country
 breakdown, largest purchases and latest filings before checking that tag.
+
+The annual late filing share has a separate cutoff. With one late filing
+exactly 365 days old and one timely filing a day newer, the share is 0.5.
+One microsecond later it is zero. The country breakdown still includes both
+filings because it covers all dates. A validator based on the 30-day totals
+and the two lists would miss this change.

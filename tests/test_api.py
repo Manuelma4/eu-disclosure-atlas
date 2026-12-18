@@ -162,6 +162,44 @@ def test_overview_revalidates_when_only_the_aggregate_changes(tmp_path, monkeypa
         assert cached.status_code == 304 and not cached.content
 
 
+def test_overview_revalidates_when_only_the_annual_late_share_changes(tmp_path, monkeypatch):
+    lake = Lake(tmp_path / "lake")
+    published = datetime(2025, 1, 15, 12, tzinfo=UTC)
+    lake.fx_path.parent.mkdir(parents=True)
+    pq.write_table(pa.Table.from_pylist([
+        {"date": date(2025, 1, 1), "currency": "SEK", "rate": 10.0},
+    ], schema=SCHEMA), lake.fx_path)
+    _load(lake, [
+        fi_row(**{"Publication date": "15/01/2025 13:00:00", "Transaction date": "01/01/2025 00:00:00"}),
+        fi_row(**{"Publication date": "16/01/2025 13:00:00", "Transaction date": "16/01/2025 00:00:00"}),
+    ], fetched_at=published + timedelta(days=2))
+    clock = published + timedelta(days=365)
+    query_rows = Snapshot.rows
+
+    def rows_at_clock(self, sql, params=None):
+        return query_rows(self, sql.replace("now()", f"TIMESTAMPTZ '{clock.isoformat()}'"), params)
+
+    monkeypatch.setattr(Snapshot, "rows", rows_at_clock)
+    path = "/v1/stats/overview"
+    with TestClient(create_app(str(lake.root))) as client:
+        first = client.get(path)
+        original = first.json()
+        assert original["late_share_365d"] == 0.5
+        assert original["by_country"][0]["late_share"] == 0.5
+        old = {"If-None-Match": first.headers["etag"]}
+        assert client.get(path, headers=old).status_code == 304
+
+        clock += timedelta(microseconds=1)
+        changed = client.get(path, headers=old)
+        assert changed.status_code == 200
+        assert changed.headers["x-atlas-snapshot"] == first.headers["x-atlas-snapshot"]
+        assert changed.headers["etag"] != first.headers["etag"]
+        assert changed.json() == {**original, "late_share_365d": 0.0}
+        assert client.get(path).content == changed.content
+        cached = client.get(path, headers={"If-None-Match": changed.headers["etag"]})
+        assert cached.status_code == 304 and not cached.content
+
+
 def test_transactions_filters_and_cursor_pagination(client):
     sells = client.get("/v1/insider-transactions", params={"nature": "sell"}).json()
     assert [t["role"] for t in sells["items"]] == ["cfo"]
