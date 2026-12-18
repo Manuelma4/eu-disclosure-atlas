@@ -76,6 +76,40 @@ def test_live_model_validator_matches_the_canonical_response(client, path):
     assert cached.status_code == 304 and not cached.content
 
 
+@pytest.mark.parametrize(("path", "items"), [
+    ("/v1/stats/overview", "latest"),
+    (f"/v1/issuers/{EXAMPLE_LEI}", "recent"),
+])
+def test_live_validator_tracks_nested_unicode_at_a_fixed_snapshot(client, monkeypatch, path, items):
+    read_rows = Snapshot.rows
+    name = "Énergie 東京"
+
+    def with_issuer(self, sql, params=None):
+        rows = read_rows(self, sql, params)
+        for row in rows:
+            if row.get("issuer_lei") == EXAMPLE_LEI:
+                row.update(issuer_name=name, venue=None)
+        return rows
+
+    monkeypatch.setattr(Snapshot, "rows", with_issuer)
+    initial = client.get(path)
+    assert initial.status_code == 200
+    trade = next(t for t in initial.json()[items] if t["issuer_lei"] == EXAMPLE_LEI)
+    assert trade["issuer_name"] == name and trade["venue"] is None
+    assert trade["first_seen_at"].endswith("Z")
+    encoded = json.dumps(initial.json(), sort_keys=True, separators=(",", ":")).encode()
+    assert f"-live-{hashlib.sha256(encoded).hexdigest()}-" in initial.headers["etag"]
+    headers = {"If-None-Match": initial.headers["etag"]}
+    cached = client.get(path, headers=headers)
+    assert cached.status_code == 304 and not cached.content
+
+    name = "Énergie 京都"
+    changed = client.get(path, headers=headers)
+    assert changed.status_code == 200 and changed.headers["etag"] != initial.headers["etag"]
+    assert changed.headers["x-atlas-snapshot"] == initial.headers["x-atlas-snapshot"]
+    assert changed.json() == json.loads(initial.text.replace("Énergie 東京", name))
+
+
 def test_overview_uses_eur_amounts_and_orders_latest(client):
     body = client.get("/v1/stats/overview").json()
     assert body["transactions"] == 3 and body["countries"] == 1
