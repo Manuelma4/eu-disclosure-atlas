@@ -57,9 +57,15 @@ def load_gold(folder: Path | str) -> list[GoldCase]:
             raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
         except ValueError as exc:
             raise ValueError(f"{exc} in {path.name}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError(f"Expected a filing object in {path.name}")
         case_id = raw.get("id")
         if not isinstance(case_id, str) or not case_id.strip() or case_id in seen:
             raise ValueError(f"Expected a unique, nonblank filing ID in {path.name}")
+        if not isinstance(raw.get("text"), str) or not raw["text"].strip():
+            raise ValueError(f"Expected nonblank filing text in {path.name}")
+        if not isinstance(raw.get("labels"), dict):
+            raise ValueError(f"Expected filing labels in {path.name}")
         normalized = raw.get("normalized", {})
         if not isinstance(normalized, dict) or any(
             not key.strip() or isinstance(value, (list, dict))

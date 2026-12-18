@@ -524,6 +524,20 @@ def test_anthropic_provider_requests_structured_output():
 
 # --- Evaluation gate --------------------------------------------------------------------------
 
+@pytest.mark.parametrize("case", ["array", "missing text", "empty text", "numeric text", "missing labels"])
+def test_gold_documents_require_text_and_labels_before_scoring(tmp_path, case):
+    doc = {"id": "test", "text": "fixture", "labels": parse_template(amf_text()).model_dump(mode="json")}
+    if case == "array":
+        doc = [doc]
+    elif case.startswith("missing"):
+        del doc[case.split()[1]]
+    else:
+        doc["text"] = "  " if case == "empty text" else 123
+    (tmp_path / "bad.json").write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"bad\.json"):
+        load_gold(tmp_path)
+
+
 def test_evaluation_requires_gold_documents(tmp_path):
     with pytest.raises(ValueError, match="No labelled filings"):
         load_gold(tmp_path)
