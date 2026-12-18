@@ -122,7 +122,11 @@ def _conditional(
     """Set cache headers and check the precondition for an existing representation."""
     variant = ""
     if not snapshot.pinned and live_payload is not None:
-        encoded = json.dumps(jsonable_encoder(live_payload), sort_keys=True, separators=(",", ":")).encode()
+        # These models already serialize nested dates and aliases in JSON mode.
+        # Avoid a second Python walk over every transaction in the response.
+        payload = (live_payload.model_dump(mode="json", by_alias=True)
+                   if isinstance(live_payload, (Overview, IssuerDetail)) else jsonable_encoder(live_payload))
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         variant = f"live-{hashlib.sha256(encoded).hexdigest()}-"
     opaque_tag = f"{snapshot.version}-{variant}{hashlib.sha1(str(request.url).encode()).hexdigest()[:10]}"
     etag = f'W/"{opaque_tag}"'

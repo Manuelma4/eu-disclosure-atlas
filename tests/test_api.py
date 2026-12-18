@@ -1,4 +1,5 @@
 import hashlib
+import json
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -62,6 +63,17 @@ def test_health_and_sources(client):
     assert health["status"] == "ok" and health["records"] == 3
     sources = {s["name"]: s for s in client.get("/v1/sources").json()}
     assert sources["se_fi_pdmr"]["records"] == 3 and sources["se_fi_pdmr"]["country"] == "SE"
+
+
+@pytest.mark.parametrize("path", ["/v1/stats/overview", f"/v1/issuers/{EXAMPLE_LEI}"])
+def test_live_model_validator_matches_the_canonical_response(client, path):
+    response = client.get(path)
+    assert response.status_code == 200
+    encoded = json.dumps(response.json(), sort_keys=True, separators=(",", ":")).encode()
+    digest = hashlib.sha256(encoded).hexdigest()
+    assert f"-live-{digest}-" in response.headers["etag"]
+    cached = client.get(path, headers={"If-None-Match": response.headers["etag"]})
+    assert cached.status_code == 304 and not cached.content
 
 
 def test_overview_uses_eur_amounts_and_orders_latest(client):
