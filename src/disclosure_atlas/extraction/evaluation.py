@@ -181,6 +181,8 @@ def score(pairs: Iterable[tuple[GoldCase, Prediction]],
     report = Report()
     seen: set[str] = set()
     for case, predicted in pairs:
+        if not isinstance(case.id, str) or not case.id.strip():
+            raise ValueError("Expected a nonblank filing ID in evaluation")
         if case.id in seen:
             raise ValueError(f"Duplicate filing ID {case.id!r} in evaluation")
         seen.add(case.id)

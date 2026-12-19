@@ -550,6 +550,16 @@ def test_scoring_checks_normalized_fields_on_both_sides(invalid):
             score([(case, labels)], normalize=lambda _: prediction)
 
 
+@pytest.mark.parametrize("case_id", [None, 42, "", "   ", ["fixture"]])
+def test_scoring_requires_an_identifiable_filing_even_when_unread(case_id):
+    from disclosure_atlas.extraction.evaluation import GoldCase
+
+    labels = parse_template(amf_text())
+    case = GoldCase(case_id, "fixture", labels, {})
+    with pytest.raises(ValueError, match="nonblank filing ID"):
+        score([(case, None)])
+
+
 def test_scoring_cannot_count_a_filing_twice_across_prediction_batches():
     from disclosure_atlas.extraction.evaluation import GoldCase
 
