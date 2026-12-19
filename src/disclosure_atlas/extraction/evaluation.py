@@ -172,9 +172,13 @@ class Report:
 
 def score(pairs: Iterable[tuple[GoldCase, Prediction]],
           normalize: Callable[[ExtractedFiling], dict[str, Any]] | None = None) -> Report:
-    """Score predictions against a nonempty labelled set, including normalized fields when requested."""
+    """Score predictions once per filing ID, including normalized fields when requested."""
     report = Report()
+    seen: set[str] = set()
     for case, predicted in pairs:
+        if case.id in seen:
+            raise ValueError(f"Duplicate filing ID {case.id!r} in evaluation")
+        seen.add(case.id)
         report.documents += 1
         gold = {**flatten(case.labels), **({f"normalized.{k}": v for k, v in case.normalized.items()}
                                           if normalize else {})}

@@ -538,6 +538,17 @@ def test_gold_documents_require_text_and_labels_before_scoring(tmp_path, case):
         load_gold(tmp_path)
 
 
+def test_scoring_cannot_count_a_filing_twice_across_prediction_batches():
+    from disclosure_atlas.extraction.evaluation import GoldCase
+
+    labels = parse_template(amf_text())
+    first = GoldCase("first", "fixture", labels, {})
+    second = GoldCase("second", "fixture", labels, {})
+    assert score(iter([(first, labels), (second, None)])).documents == 2
+    with pytest.raises(ValueError, match="filing ID"):
+        score(iter([(first, labels), (second, None), (first, None)]))
+
+
 def test_evaluation_requires_gold_documents(tmp_path):
     with pytest.raises(ValueError, match="No labelled filings"):
         load_gold(tmp_path)

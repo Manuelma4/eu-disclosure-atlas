@@ -41,6 +41,11 @@ score means "no disagreement found by a careful reader", not an independent doub
 the set is as a regression gate and as a benchmark for the LLM path.
 
 ## Scoring
+Use one prediction per filing ID in each evaluation. If prediction batches
+overlap, the scorer rejects the repeated ID even when one prediction failed.
+Score the deterministic parser and the fallback in separate runs so retries
+cannot give a filing extra weight.
+
 Every leaf field is scored; transactions and price lines are aligned by position. A correct value is a true
 positive; a wrong value is both a false positive and a false negative; a value the extractor misses is a false
 negative. A filing the extractor cannot read counts all its gold fields as false negatives. Confidence values
