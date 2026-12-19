@@ -12,6 +12,13 @@ ATLAS_LLM_PROVIDER=ollama ATLAS_LLM_MODEL=qwen3.5:9b \
 python evals/fr_amf_pdmr/run_eval.py --update-baseline     # accept new deterministic scores as the floor
 ```
 
+Each run checks `baseline.json` before replacing `results.json`. The baseline
+must have at least one named field, with numeric precision and recall in
+[0, 1] and no duplicate keys. Missing or invalid baselines produce exit code
+2. Restore the tracked baseline for a comparison. Use `--update-baseline`
+only to create a missing baseline or deliberately replace a valid one after
+reviewing the scores.
+
 ## Gold set
 - **60 filings** published by the AMF between 22 July and 20 October 2026, drawn by stratified random sampling
   (seed 20261020) from the 1,003 filings of that period, so the hard cases are over-represented: closely

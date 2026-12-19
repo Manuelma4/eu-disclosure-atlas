@@ -60,6 +60,22 @@ def _checked_normalized(fields: Any, source: str) -> dict[str, Any]:
     return fields
 
 
+def load_baseline(path: Path) -> dict[str, Any]:
+    """Require usable precision and recall floors before comparing a run."""
+    baseline = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+    fields = baseline.get("fields") if isinstance(baseline, dict) else None
+    if not isinstance(fields, dict) or not fields:
+        raise ValueError("Expected a nonempty mapping of baseline fields")
+    for name, floor in fields.items():
+        if not name.strip() or not isinstance(floor, dict):
+            raise ValueError("Expected a named field with baseline metrics")
+        for metric in ("precision", "recall"):
+            value = floor.get(metric)
+            if type(value) not in (int, float) or not 0 <= value <= 1:
+                raise ValueError(f"Expected {metric} in [0, 1] for {name}")
+    return baseline
+
+
 def load_gold(folder: Path | str) -> list[GoldCase]:
     cases = []
     seen: set[str] = set()

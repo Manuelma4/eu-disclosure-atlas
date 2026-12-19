@@ -19,7 +19,7 @@ from pathlib import Path
 
 from disclosure_atlas.connectors.fr_amf_pdmr import TemplateError, normalized_view, parse_template
 from disclosure_atlas.extraction import ExtractionError, LLMExtractor, provider_from_env
-from disclosure_atlas.extraction.evaluation import Report, load_gold, score
+from disclosure_atlas.extraction.evaluation import Report, load_baseline, load_gold, score
 
 HERE = Path(__file__).resolve().parent
 
@@ -63,9 +63,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--update-baseline", action="store_true")
     args = parser.parse_args(argv)
 
-    gold = load_gold(args.gold)
     baseline_path = HERE / "baseline.json"
-    baseline = json.loads(baseline_path.read_text()) if baseline_path.exists() else None
+    try:
+        baseline = load_baseline(baseline_path)
+    except FileNotFoundError:
+        if not args.update_baseline:
+            parser.error("Missing baseline.json. Restore it or explicitly create it with --update-baseline.")
+        baseline = None
+    except (OSError, ValueError) as exc:
+        parser.error(f"Cannot read baseline.json ({exc})")
+    gold = load_gold(args.gold)
 
     started = time.perf_counter()
     det = score([(case, deterministic(case.text)) for case in gold], normalize=normalized_view)

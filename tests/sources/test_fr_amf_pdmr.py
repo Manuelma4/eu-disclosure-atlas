@@ -33,7 +33,7 @@ from disclosure_atlas.extraction import (
     provider_from_env,
     strict_json_schema,
 )
-from disclosure_atlas.extraction.evaluation import load_gold, score
+from disclosure_atlas.extraction.evaluation import load_baseline, load_gold, score
 from disclosure_atlas.extraction.providers import AnthropicProvider, ProviderError, parse_json_object
 from disclosure_atlas.lake import Lake
 from disclosure_atlas.pipeline import ingest
@@ -674,11 +674,50 @@ def test_gold_set_has_no_real_names_and_enough_filings():
         assert all(name is None or "Exemple" in name or "Synthetic" in name for name in names), case.id
 
 
+@pytest.fixture
+def evaluation_cli(tmp_path):
+    import runpy
+
+    script = tmp_path / "run_eval.py"
+    script.write_bytes((EVAL_DIR / script.name).read_bytes())
+    main = runpy.run_path(str(script))["main"]
+    gold = tmp_path / "gold"
+    gold.mkdir()
+    fixture = sorted((EVAL_DIR / "gold").glob("*.json"))[0]
+    (gold / fixture.name).write_bytes(fixture.read_bytes())
+    return main
+
+
+def test_evaluation_cli_requires_explicit_baseline_creation(evaluation_cli, tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli([])
+    assert exc.value.code == 2 and not (tmp_path / "results.json").exists()
+    assert evaluation_cli(["--update-baseline"]) == 0
+    assert evaluation_cli([]) == 0
+
+
+@pytest.mark.parametrize("raw", [
+    '{"fields": {}}',
+    '{"fields":{"issuer_lei":{"precision":1,"precision":0,"recall":1}}}',
+    '{"fields":{"issuer_lei":{"precision":1}}}',
+    *[json.dumps({"fields": {"issuer_lei": {"precision": v, "recall": 1}}})
+      for v in (float("nan"), -0.1, 1.1, True, None)],
+])
+def test_evaluation_cli_checks_floors_before_replacing_results(evaluation_cli, tmp_path, raw):
+    (tmp_path / "baseline.json").write_text(raw)
+    results = tmp_path / "results.json"
+    results.write_text("previous run")
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli([])
+    assert exc.value.code == 2
+    assert results.read_text() == "previous run"
+
+
 def test_deterministic_parser_meets_the_evaluation_gate():
     """CI gate (docs/decisions/0003): field-level precision and recall on the hand-verified gold set."""
     gold = load_gold(EVAL_DIR / "gold")
     report = score([(case, parse_template(case.text)) for case in gold], normalize=normalized_view)
-    baseline = json.loads((EVAL_DIR / "baseline.json").read_text())
+    baseline = load_baseline(EVAL_DIR / "baseline.json")
     assert report.micro_precision >= 0.99 and report.micro_recall >= 0.99, report.summary()
     for name, floor in baseline["fields"].items():
         assert name in report.fields, f"{name} missing from evaluation"
