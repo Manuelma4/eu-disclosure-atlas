@@ -554,6 +554,19 @@ def test_gold_cases_need_distinct_nonblank_ids(tmp_path, case_id):
         load_gold(tmp_path)
 
 
+@pytest.mark.parametrize(("expected", "actual"), [(10**400, 1.0), (1.0, 10**400)],
+                         ids=["large-gold", "large-prediction"])
+def test_extreme_normalized_integer_scores_as_a_mismatch(expected, actual):
+    from disclosure_atlas.extraction.evaluation import GoldCase
+
+    labels = parse_template(amf_text())
+    case = GoldCase("fixture", "fixture", labels, {"volume": expected})
+    report = score([(case, labels)], normalize=lambda _: {"volume": actual})
+    field = report.fields["normalized.volume"]
+    assert (field.tp, field.fp, field.fn) == (0, 1, 1)
+    assert report.errors == [("fixture", "normalized.volume", expected, actual)]
+
+
 @pytest.mark.parametrize(("expected", "actual"), [(True, 1), (0, False), (False, 0.0), (1.0, True)])
 def test_evaluation_distinguishes_normalized_flags_from_numbers(expected, actual):
     from disclosure_atlas.extraction.evaluation import GoldCase

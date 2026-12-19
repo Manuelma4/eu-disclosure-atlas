@@ -107,7 +107,7 @@ def same(gold: Any, predicted: Any) -> bool:
     if isinstance(gold, float) or isinstance(predicted, float):
         try:
             return math.isclose(float(gold), float(predicted), rel_tol=1e-9, abs_tol=1e-9)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return False
     if isinstance(gold, str) and isinstance(predicted, str):
         return clean(gold) == clean(predicted)
