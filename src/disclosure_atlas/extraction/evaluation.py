@@ -49,6 +49,17 @@ def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return fields
 
 
+def _checked_normalized(fields: Any, source: str) -> dict[str, Any]:
+    if not isinstance(fields, dict) or any(
+        not isinstance(key, str) or not key.strip()
+        or (value is not None and not isinstance(value, (str, bool, int, float)))
+        or (isinstance(value, float) and not math.isfinite(value))
+        for key, value in fields.items()
+    ):
+        raise ValueError(f"Expected finite scalar normalized labels in {source}")
+    return fields
+
+
 def load_gold(folder: Path | str) -> list[GoldCase]:
     cases = []
     seen: set[str] = set()
@@ -66,13 +77,7 @@ def load_gold(folder: Path | str) -> list[GoldCase]:
             raise ValueError(f"Expected nonblank filing text in {path.name}")
         if not isinstance(raw.get("labels"), dict):
             raise ValueError(f"Expected filing labels in {path.name}")
-        normalized = raw.get("normalized", {})
-        if not isinstance(normalized, dict) or any(
-            not key.strip() or isinstance(value, (list, dict))
-            or (isinstance(value, float) and not math.isfinite(value))
-            for key, value in normalized.items()
-        ):
-            raise ValueError(f"Expected finite scalar normalized labels in {path.name}")
+        normalized = _checked_normalized(raw.get("normalized", {}), path.name)
         seen.add(case_id)
         cases.append(GoldCase(id=case_id, text=raw["text"], labels=ExtractedFiling.model_validate(raw["labels"]),
                               normalized=normalized, sha256=raw.get("sha256"),
@@ -180,15 +185,18 @@ def score(pairs: Iterable[tuple[GoldCase, Prediction]],
             raise ValueError(f"Duplicate filing ID {case.id!r} in evaluation")
         seen.add(case.id)
         report.documents += 1
-        gold = {**flatten(case.labels), **({f"normalized.{k}": v for k, v in case.normalized.items()}
-                                          if normalize else {})}
+        gold = flatten(case.labels)
+        if normalize is not None:
+            expected = _checked_normalized(case.normalized, f"gold filing {case.id}")
+            gold.update({f"normalized.{k}": v for k, v in expected.items()})
         if not isinstance(predicted, ExtractedFiling):
             report.unread.append(case.id)
             got: dict[str, Any] = {}
         else:
             got = flatten(predicted)
-            if normalize:
-                got.update({f"normalized.{k}": v for k, v in normalize(predicted).items()})
+            if normalize is not None:
+                actual = _checked_normalized(normalize(predicted), f"prediction for {case.id}")
+                got.update({f"normalized.{k}": v for k, v in actual.items()})
         for key in sorted(set(gold) | set(got)):
             name = _INDEX.sub("", key)
             s = report.fields.setdefault(name, FieldScore())

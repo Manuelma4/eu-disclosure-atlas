@@ -538,6 +538,18 @@ def test_gold_documents_require_text_and_labels_before_scoring(tmp_path, case):
         load_gold(tmp_path)
 
 
+@pytest.mark.parametrize("invalid", [{"volume": float("inf")}, {"volume": float("nan")},
+                                     {"volume": [1]}, {" ": 1}, {1: "volume"}])
+def test_scoring_checks_normalized_fields_on_both_sides(invalid):
+    from disclosure_atlas.extraction.evaluation import GoldCase
+
+    labels = parse_template(amf_text())
+    for gold, prediction in [(invalid, {}), ({}, invalid)]:
+        case = GoldCase("fixture", "fixture", labels, gold)
+        with pytest.raises(ValueError, match="finite scalar normalized"):
+            score([(case, labels)], normalize=lambda _: prediction)
+
+
 def test_scoring_cannot_count_a_filing_twice_across_prediction_batches():
     from disclosure_atlas.extraction.evaluation import GoldCase
 
