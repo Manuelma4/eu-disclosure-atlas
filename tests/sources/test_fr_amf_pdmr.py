@@ -726,6 +726,30 @@ def test_baseline_update_protects_non_null_labels(evaluation_cli, tmp_path, valu
     assert [file.read_bytes() for file in files] == before
 
 
+def test_baseline_tracks_which_transaction_has_the_label(evaluation_cli, tmp_path):
+    path = tmp_path / "gold/fr-amf-001.json"
+    case = json.loads(path.read_text())
+    first = case["labels"]["transactions"][0]
+    second = dict(first, venue=None)
+    case["labels"]["transactions"].append(second)
+    path.write_text(json.dumps(case))
+    assert evaluation_cli(["--update-baseline"]) == 0
+
+    # A value correction preserves coverage. Moving it to another transaction
+    # preserves the count and aggregate field name but changes the scored path.
+    first["venue"] = "Corrected venue"
+    path.write_text(json.dumps(case))
+    assert evaluation_cli(["--update-baseline"]) == 0
+    files = [tmp_path / name for name in ("baseline.json", "results.json")]
+    before = [file.read_bytes() for file in files]
+    first["venue"], second["venue"] = second["venue"], first["venue"]
+    path.write_text(json.dumps(case))
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli(["--update-baseline"])
+    assert exc.value.code == 2
+    assert [file.read_bytes() for file in files] == before
+
+
 def test_baseline_update_allows_new_filings(evaluation_cli, tmp_path):
     assert evaluation_cli(["--update-baseline"]) == 0
     second = "fr-amf-002.json"
