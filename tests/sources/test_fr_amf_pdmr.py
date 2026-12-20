@@ -694,6 +694,19 @@ def test_evaluation_cli_requires_explicit_baseline_creation(evaluation_cli, tmp_
     assert exc.value.code == 2 and not (tmp_path / "results.json").exists()
     assert evaluation_cli(["--update-baseline"]) == 0
     assert evaluation_cli([]) == 0
+    assert evaluation_cli(["--update-baseline"]) == 0
+
+
+def test_evaluation_cli_preserves_full_baseline_on_partial_update(evaluation_cli, tmp_path):
+    baseline = tmp_path / "baseline.json"
+    baseline.write_bytes((EVAL_DIR / baseline.name).read_bytes())
+    results = tmp_path / "results.json"
+    results.write_text("previous run")
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli(["--update-baseline"])
+    assert exc.value.code == 2
+    assert baseline.read_bytes() == (EVAL_DIR / baseline.name).read_bytes()
+    assert results.read_text() == "previous run"
 
 
 @pytest.mark.parametrize("raw", [
@@ -718,6 +731,7 @@ def test_deterministic_parser_meets_the_evaluation_gate():
     gold = load_gold(EVAL_DIR / "gold")
     report = score([(case, parse_template(case.text)) for case in gold], normalize=normalized_view)
     baseline = load_baseline(EVAL_DIR / "baseline.json")
+    assert baseline["filings"] == sorted(case.id for case in gold)
     assert report.micro_precision >= 0.99 and report.micro_recall >= 0.99, report.summary()
     for name, floor in baseline["fields"].items():
         assert name in report.fields, f"{name} missing from evaluation"

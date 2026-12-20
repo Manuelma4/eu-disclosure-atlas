@@ -17,7 +17,11 @@ must have at least one named field, with numeric precision and recall in
 [0, 1] and no duplicate keys. Missing or invalid baselines produce exit code
 2. Restore the tracked baseline for a comparison. Use `--update-baseline`
 only to create a missing baseline or deliberately replace a valid one after
-reviewing the scores.
+reviewing the scores. Updates record the sorted filing IDs and require
+every previous ID, even when using a custom `--gold` directory. A subset
+can be scored without updating the baseline. An attempted update with
+missing IDs exits with code 2 before writing either file. The ID check
+allows additions and does not detect label changes under an existing ID.
 
 ## Gold set
 - **60 filings** published by the AMF between 22 July and 20 October 2026, drawn by stratified random sampling

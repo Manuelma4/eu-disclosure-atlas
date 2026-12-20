@@ -66,6 +66,11 @@ def load_baseline(path: Path) -> dict[str, Any]:
     fields = baseline.get("fields") if isinstance(baseline, dict) else None
     if not isinstance(fields, dict) or not fields:
         raise ValueError("Expected a nonempty mapping of baseline fields")
+    if "filings" in baseline:
+        ids = baseline["filings"]
+        if (not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i.strip() for i in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError("Expected unique, nonblank baseline filing IDs")
     for name, floor in fields.items():
         if not name.strip() or not isinstance(floor, dict):
             raise ValueError("Expected a named field with baseline metrics")

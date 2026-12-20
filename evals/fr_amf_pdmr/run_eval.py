@@ -73,6 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         parser.error(f"Cannot read baseline.json ({exc})")
     gold = load_gold(args.gold)
+    filings = sorted(case.id for case in gold)
+    if args.update_baseline and baseline and set(baseline.get("filings", [])) - set(filings):
+        parser.error("Cannot update baseline.json without all previously evaluated filings.")
 
     started = time.perf_counter()
     det = score([(case, deterministic(case.text)) for case in gold], normalize=normalized_view)
@@ -110,9 +113,9 @@ def main(argv: list[str] | None = None) -> int:
     (HERE / "results.json").write_text(json.dumps(results, indent=1, default=str) + "\n")
     print("\n".join(out))
     if args.update_baseline:
-        baseline_path.write_text(json.dumps({"fields": {k: {"precision": v["precision"], "recall": v["recall"]}
-                                                       for k, v in results["deterministic"]["fields"].items()}},
-                                            indent=1) + "\n")
+        fields = {k: {"precision": v["precision"], "recall": v["recall"]}
+                  for k, v in results["deterministic"]["fields"].items()}
+        baseline_path.write_text(json.dumps({"filings": filings, "fields": fields}, indent=1) + "\n")
         return 0
     failed = regressions(det, baseline) if baseline else []
     if failed:
