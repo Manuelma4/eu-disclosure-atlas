@@ -636,6 +636,18 @@ def test_gold_normalized_labels_must_be_finite_scalar_fields(tmp_path, normalize
         load_gold(tmp_path)
 
 
+def test_micro_scores_reflect_each_report_snapshot():
+    from disclosure_atlas.extraction.evaluation import FieldScore, Report
+
+    report = Report()
+    assert report.to_json()["micro"] == {"precision": 1.0, "recall": 1.0}
+    report.fields.update(price=FieldScore(tp=3, fp=1), volume=FieldScore(tp=1, fn=4))
+    assert report.to_json()["micro"] == {"precision": 0.8, "recall": 0.5}
+    assert "micro precision 0.8000, micro recall 0.5000" in report.summary()
+    report.fields["volume"].fn = 0
+    assert report.to_json()["micro"]["recall"] == 1.0
+
+
 def test_evaluation_errors_preserve_dates_in_json():
     from disclosure_atlas.extraction.evaluation import GoldCase
 
@@ -695,6 +707,17 @@ def test_evaluation_cli_requires_explicit_baseline_creation(evaluation_cli, tmp_
     assert evaluation_cli(["--update-baseline"]) == 0
     assert evaluation_cli([]) == 0
     assert evaluation_cli(["--update-baseline"]) == 0
+
+
+def test_evaluation_cli_prints_each_extractors_own_metrics(evaluation_cli, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(evaluation_cli.__globals__, "provider_from_env", lambda: FakeProvider([llm_answer()]))
+    assert evaluation_cli(["--update-baseline", "--llm"]) == 0
+    results = json.loads((tmp_path / "results.json").read_text())
+    assert results["llm"]["micro"] != results["deterministic"]["micro"]
+    sections = capsys.readouterr().out.split("## LLM fallback")
+    for section, key in zip(sections, ("deterministic", "llm"), strict=True):
+        for metric, value in results[key]["micro"].items():
+            assert f"micro {metric} **{value:.4f}**" in section
 
 
 def test_evaluation_cli_preserves_full_baseline_on_partial_update(evaluation_cli, tmp_path):

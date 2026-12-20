@@ -81,9 +81,10 @@ def main(argv: list[str] | None = None) -> int:
     det = score([(case, deterministic(case.text)) for case in gold], normalize=normalized_view)
     elapsed = time.perf_counter() - started
     results = {"deterministic": det.to_json()}
+    micro = results["deterministic"]["micro"]
     out = ["## Deterministic parser (`fr_amf_pdmr@1`)", "",
-           f"{det.documents} filings, {len(det.unread)} unread, micro precision **{det.micro_precision:.4f}**, "
-           f"micro recall **{det.micro_recall:.4f}**, {1000 * elapsed / max(1, det.documents):.1f} ms per filing.",
+           f"{det.documents} filings, {len(det.unread)} unread, micro precision **{micro['precision']:.4f}**, "
+           f"micro recall **{micro['recall']:.4f}**, {1000 * elapsed / max(1, det.documents):.1f} ms per filing.",
            "", *table(det, baseline), ""]
     if det.errors:
         out += ["Errors (gold vs predicted):", ""]
@@ -105,9 +106,10 @@ def main(argv: list[str] | None = None) -> int:
                     predictions.append((case, exc))
             llm = score(predictions, normalize=normalized_view)
             results["llm"] = {"parser": extractor.parser_id, **llm.to_json()}
+            micro = results["llm"]["micro"]
             out += [f"## LLM fallback (`{extractor.parser_id}`)", "",
                     f"{llm.documents} filings, {len(llm.unread)} unread, micro precision "
-                    f"**{llm.micro_precision:.4f}**, micro recall **{llm.micro_recall:.4f}**.", "",
+                    f"**{micro['precision']:.4f}**, micro recall **{micro['recall']:.4f}**.", "",
                     *table(llm, None), ""]
 
     (HERE / "results.json").write_text(json.dumps(results, indent=1, default=str) + "\n")

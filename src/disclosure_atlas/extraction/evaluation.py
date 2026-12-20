@@ -179,16 +179,18 @@ class Report:
         return self._total().recall
 
     def summary(self) -> str:
+        total = self._total()
         lines = [f"{self.documents} documents, {len(self.unread)} unread, micro precision "
-                 f"{self.micro_precision:.4f}, micro recall {self.micro_recall:.4f}"]
+                 f"{total.precision:.4f}, micro recall {total.recall:.4f}"]
         lines += [f"  {doc} {name}: gold={gold!r} predicted={pred!r}" for doc, name, gold, pred in self.errors[:20]]
         return "\n".join(lines)
 
     def to_json(self) -> dict[str, Any]:
+        total = self._total()
         return {
             "documents": self.documents,
             "unread": self.unread,
-            "micro": {"precision": self.micro_precision, "recall": self.micro_recall},
+            "micro": {"precision": total.precision, "recall": total.recall},
             "fields": {name: {"tp": s.tp, "fp": s.fp, "fn": s.fn, "precision": s.precision, "recall": s.recall}
                        for name, s in sorted(self.fields.items())},
             "errors": [[value.isoformat() if isinstance(value, date) else value for value in error]
