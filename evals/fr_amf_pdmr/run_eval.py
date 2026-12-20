@@ -72,7 +72,11 @@ def main(argv: list[str] | None = None) -> int:
         baseline = None
     except (OSError, ValueError) as exc:
         parser.error(f"Cannot read baseline.json ({exc})")
-    gold = load_gold(args.gold)
+    try:
+        gold = load_gold(args.gold)
+    except (OSError, ValueError):
+        # Schema validation errors can include the original filing contents.
+        parser.error("Cannot load gold filings. Check the directory, JSON syntax and label schema.")
     filings = sorted(case.id for case in gold)
     if args.update_baseline and baseline and set(baseline.get("filings", [])) - set(filings):
         parser.error("Cannot update baseline.json without all previously evaluated filings.")

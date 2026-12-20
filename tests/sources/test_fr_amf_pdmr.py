@@ -734,6 +734,28 @@ def test_baseline_update_allows_new_filings(evaluation_cli, tmp_path):
     assert load_baseline(tmp_path / "baseline.json")["filings"] == ["fr-amf-001", "fr-amf-002"]
 
 
+@pytest.mark.parametrize("problem", ["empty", "malformed", "labels"])
+def test_invalid_gold_is_a_cli_input_error(evaluation_cli, tmp_path, capsys, problem):
+    assert evaluation_cli(["--update-baseline"]) == 0
+    files = [tmp_path / name for name in ("baseline.json", "results.json")]
+    before = [file.read_bytes() for file in files]
+    path = tmp_path / "gold/fr-amf-001.json"
+    if problem == "empty":
+        path.unlink()
+    elif problem == "malformed":
+        path.write_text("{")
+    else:
+        case = json.loads(path.read_text())
+        case["labels"]["transactions"] = "private-example"
+        path.write_text(json.dumps(case))
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli(["--update-baseline"])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "Cannot load gold" in error and "private-example" not in error
+    assert [file.read_bytes() for file in files] == before
+
+
 def test_evaluation_cli_prints_each_extractors_own_metrics(evaluation_cli, tmp_path, monkeypatch, capsys):
     monkeypatch.setitem(evaluation_cli.__globals__, "provider_from_env", lambda: FakeProvider([llm_answer()]))
     assert evaluation_cli(["--update-baseline", "--llm"]) == 0

@@ -15,7 +15,8 @@ python evals/fr_amf_pdmr/run_eval.py --update-baseline     # accept new determin
 Each run checks `baseline.json` before replacing `results.json`. The baseline
 must have at least one named field, with numeric precision and recall in
 [0, 1] and no duplicate keys. Missing or invalid baselines produce exit code
-2. Restore the tracked baseline for a comparison. Use `--update-baseline`
+2. An empty, unreadable or malformed gold set also exits with code 2
+without printing the filing contents. Restore the tracked baseline for a comparison. Use `--update-baseline`
 only to create a missing baseline or deliberately replace a valid one after
 reviewing the scores. Updates record the sorted filing IDs and require
 every previous ID, even when using a custom `--gold` directory. A subset
