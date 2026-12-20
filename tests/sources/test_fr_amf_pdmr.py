@@ -33,7 +33,7 @@ from disclosure_atlas.extraction import (
     provider_from_env,
     strict_json_schema,
 )
-from disclosure_atlas.extraction.evaluation import load_baseline, load_gold, score
+from disclosure_atlas.extraction.evaluation import label_coverage, load_baseline, load_gold, score
 from disclosure_atlas.extraction.providers import AnthropicProvider, ProviderError, parse_json_object
 from disclosure_atlas.lake import Lake
 from disclosure_atlas.pipeline import ingest
@@ -709,6 +709,31 @@ def test_evaluation_cli_requires_explicit_baseline_creation(evaluation_cli, tmp_
     assert evaluation_cli(["--update-baseline"]) == 0
 
 
+@pytest.mark.parametrize("value", [False, 0, True])
+def test_baseline_update_protects_non_null_labels(evaluation_cli, tmp_path, value):
+    path = tmp_path / "gold/fr-amf-001.json"
+    case = json.loads(path.read_text())
+    case["normalized"]["closely_associated"] = value
+    path.write_text(json.dumps(case))
+    assert evaluation_cli(["--update-baseline"]) == 0
+    files = [tmp_path / name for name in ("baseline.json", "results.json")]
+    before = [file.read_bytes() for file in files]
+    case["normalized"]["closely_associated"] = None
+    path.write_text(json.dumps(case))
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli(["--update-baseline"])
+    assert exc.value.code == 2
+    assert [file.read_bytes() for file in files] == before
+
+
+def test_baseline_update_allows_new_filings(evaluation_cli, tmp_path):
+    assert evaluation_cli(["--update-baseline"]) == 0
+    second = "fr-amf-002.json"
+    (tmp_path / "gold" / second).write_bytes((EVAL_DIR / "gold" / second).read_bytes())
+    assert evaluation_cli(["--update-baseline"]) == 0
+    assert load_baseline(tmp_path / "baseline.json")["filings"] == ["fr-amf-001", "fr-amf-002"]
+
+
 def test_evaluation_cli_prints_each_extractors_own_metrics(evaluation_cli, tmp_path, monkeypatch, capsys):
     monkeypatch.setitem(evaluation_cli.__globals__, "provider_from_env", lambda: FakeProvider([llm_answer()]))
     assert evaluation_cli(["--update-baseline", "--llm"]) == 0
@@ -754,6 +779,7 @@ def test_deterministic_parser_meets_the_evaluation_gate():
     gold = load_gold(EVAL_DIR / "gold")
     report = score([(case, parse_template(case.text)) for case in gold], normalize=normalized_view)
     baseline = load_baseline(EVAL_DIR / "baseline.json")
+    assert baseline["label_coverage_sha256"] == label_coverage(gold)
     assert baseline["filings"] == sorted(case.id for case in gold)
     assert report.micro_precision >= 0.99 and report.micro_recall >= 0.99, report.summary()
     for name, floor in baseline["fields"].items():

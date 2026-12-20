@@ -61,6 +61,7 @@
   "fr-amf-059",
   "fr-amf-060"
  ],
+ "label_coverage_sha256": "51e4cb446a28fd396735f6c6d86e5b042b2ed82788f5d5ef1f1e456d28412ac2",
  "fields": {
   "amendment_details": {
    "precision": 1.0,

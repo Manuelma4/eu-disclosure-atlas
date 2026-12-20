@@ -19,7 +19,7 @@ from pathlib import Path
 
 from disclosure_atlas.connectors.fr_amf_pdmr import TemplateError, normalized_view, parse_template
 from disclosure_atlas.extraction import ExtractionError, LLMExtractor, provider_from_env
-from disclosure_atlas.extraction.evaluation import Report, load_baseline, load_gold, score
+from disclosure_atlas.extraction.evaluation import Report, label_coverage, load_baseline, load_gold, score
 
 HERE = Path(__file__).resolve().parent
 
@@ -77,6 +77,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.update_baseline and baseline and set(baseline.get("filings", [])) - set(filings):
         parser.error("Cannot update baseline.json without all previously evaluated filings.")
 
+    if args.update_baseline and baseline and "label_coverage_sha256" in baseline:
+        previous = set(baseline["filings"])
+        if label_coverage(case for case in gold if case.id in previous) != baseline["label_coverage_sha256"]:
+            parser.error("Cannot update baseline.json after changes to existing gold label coverage.")
+
     started = time.perf_counter()
     det = score([(case, deterministic(case.text)) for case in gold], normalize=normalized_view)
     elapsed = time.perf_counter() - started
@@ -117,7 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.update_baseline:
         fields = {k: {"precision": v["precision"], "recall": v["recall"]}
                   for k, v in results["deterministic"]["fields"].items()}
-        baseline_path.write_text(json.dumps({"filings": filings, "fields": fields}, indent=1) + "\n")
+        updated = {"filings": filings, "label_coverage_sha256": label_coverage(gold), "fields": fields}
+        baseline_path.write_text(json.dumps(updated, indent=1) + "\n")
         return 0
     failed = regressions(det, baseline) if baseline else []
     if failed:

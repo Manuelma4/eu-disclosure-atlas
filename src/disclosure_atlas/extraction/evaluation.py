@@ -14,6 +14,7 @@ A document the extractor could not read counts every gold field as a false negat
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -71,6 +72,10 @@ def load_baseline(path: Path) -> dict[str, Any]:
         if (not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i.strip() for i in ids)
                 or len(set(ids)) != len(ids)):
             raise ValueError("Expected unique, nonblank baseline filing IDs")
+    if "label_coverage_sha256" in baseline:
+        digest = baseline["label_coverage_sha256"]
+        if "filings" not in baseline or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("Expected filing IDs and a SHA-256 digest for label coverage")
     for name, floor in fields.items():
         if not name.strip() or not isinstance(floor, dict):
             raise ValueError("Expected a named field with baseline metrics")
@@ -124,6 +129,17 @@ def flatten(value: Any, prefix: str = "") -> dict[str, Any]:
             out.update(flatten(item, f"{prefix}[{i}]"))
         return out
     return {prefix: value}
+
+
+def label_coverage(cases: Iterable[GoldCase]) -> str:
+    """Fingerprint scored gold paths per filing, retaining transaction and line indices."""
+    paths = {}
+    for case in cases:
+        fields = flatten(case.labels)
+        fields.update({f"normalized.{key}": value for key, value in case.normalized.items()})
+        paths[case.id] = sorted(key for key, value in fields.items() if value is not None)
+    encoded = json.dumps(paths, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def same(gold: Any, predicted: Any) -> bool:

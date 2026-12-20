@@ -19,9 +19,12 @@ must have at least one named field, with numeric precision and recall in
 only to create a missing baseline or deliberately replace a valid one after
 reviewing the scores. Updates record the sorted filing IDs and require
 every previous ID, even when using a custom `--gold` directory. A subset
-can be scored without updating the baseline. An attempted update with
-missing IDs exits with code 2 before writing either file. The ID check
-allows additions and does not detect label changes under an existing ID.
+can be scored without updating the baseline. The tracked baseline also records
+a SHA-256 digest of non-null label paths per filing, including normalized
+fields and array indices. An update may add filings or correct values,
+but a missing ID or changed path set for a previous filing exits with
+code 2 before either file is written. For intentional coverage changes,
+review the gold diff and archive the old baseline before creating a new one.
 
 ## Gold set
 - **60 filings** published by the AMF between 22 July and 20 October 2026, drawn by stratified random sampling
