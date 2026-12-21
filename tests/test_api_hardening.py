@@ -45,6 +45,39 @@ def test_token_bucket_refills_and_prunes():
     assert limiter.buckets == {}
 
 
+def test_log_bridge_exports_standard_library_records(monkeypatch):
+    pytest.importorskip("opentelemetry.sdk")
+    import logging
+    from types import SimpleNamespace
+
+    from opentelemetry.sdk.resources import Resource
+
+    try:
+        from opentelemetry import logs
+        from opentelemetry.exporter.otlp.proto.http import log_exporter
+        from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter
+    except ImportError:  # SDK 1.45 in uv.lock
+        from opentelemetry import _logs as logs
+        from opentelemetry.exporter.otlp.proto.http import _log_exporter as log_exporter
+        from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+
+    root = logging.Logger("test.query-api", logging.WARNING)
+    exporter = InMemoryLogRecordExporter()
+    providers = []
+    monkeypatch.setattr(telemetry, "logging", SimpleNamespace(getLogger=lambda: root, INFO=logging.INFO))
+    monkeypatch.setattr(logs, "set_logger_provider", providers.append)
+    monkeypatch.setattr(log_exporter, "OTLPLogExporter", lambda: exporter)
+    telemetry._configure_logs(Resource.create({"service.name": "query-api"}))
+    try:
+        root.info("Loaded %d filings", 2)
+        assert providers[0].force_flush()
+        record, = exporter.get_finished_logs()
+        assert record.log_record.body == "Loaded 2 filings"
+        assert record.resource.attributes["service.name"] == "query-api"
+    finally:
+        providers[0].shutdown()
+
+
 def test_telemetry_is_off_without_endpoint(monkeypatch, lake):  # noqa: F811
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     create_app(str(lake.root))
