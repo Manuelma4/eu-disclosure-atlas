@@ -33,6 +33,24 @@ but a missing ID or changed path set for a previous filing exits with
 code 2 before either file is written. For intentional coverage changes,
 review the gold diff and archive the old baseline before creating a new one.
 
+## Review a candidate baseline without changing tracked files
+
+From the repository root, use the project environment and a temporary copy
+of the runner. Its output directory is the directory containing the script.
+Keep the existing baseline alongside it so the coverage checks still run.
+
+```bash
+candidate=$(mktemp -d) || exit 1
+cp evals/fr_amf_pdmr/{run_eval.py,baseline.json} "$candidate/" &&
+  PYTHONPATH=src python "$candidate/run_eval.py" --gold evals/fr_amf_pdmr/gold --update-baseline &&
+  diff -u evals/fr_amf_pdmr/baseline.json "$candidate/baseline.json"
+```
+
+A successful update accepts the candidate scores even when a field regresses.
+Read the report and the diff before adopting a lower floor. A difference gives
+`diff` exit code 1. If the evaluator exits with code 2, the comparison does
+not run. The temporary directory remains available for inspection.
+
 ## Gold set
 - **60 filings** published by the AMF between 22 July and 20 October 2026, drawn by stratified random sampling
   (seed 20261020) from the 1,003 filings of that period, so the hard cases are over-represented: closely
