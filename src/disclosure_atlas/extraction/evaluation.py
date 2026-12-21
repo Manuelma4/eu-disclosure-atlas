@@ -61,9 +61,16 @@ def _checked_normalized(fields: Any, source: str) -> dict[str, Any]:
     return fields
 
 
+def _read_document(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+    except RecursionError as exc:
+        raise ValueError("JSON nesting exceeds the decoder limit") from exc
+
+
 def load_baseline(path: Path) -> dict[str, Any]:
     """Require usable precision and recall floors before comparing a run."""
-    baseline = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+    baseline = _read_document(path)
     fields = baseline.get("fields") if isinstance(baseline, dict) else None
     if not isinstance(fields, dict) or not fields:
         raise ValueError("Expected a nonempty mapping of baseline fields")
@@ -91,7 +98,7 @@ def load_gold(folder: Path | str) -> list[GoldCase]:
     seen: set[str] = set()
     for path in sorted(Path(folder).glob("*.json")):
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+            raw = _read_document(path)
         except ValueError as exc:
             raise ValueError(f"{exc} in {path.name}") from exc
         if not isinstance(raw, dict):

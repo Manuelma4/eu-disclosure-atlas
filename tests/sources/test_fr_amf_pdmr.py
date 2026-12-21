@@ -918,3 +918,17 @@ def test_failed_rollback_retains_the_previous_report(evaluation_cli, tmp_path, m
     backup, = tmp_path.glob("*/previous.json")
     assert backup.read_text() == "previous report"
     assert str(backup.relative_to(tmp_path)) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("filename", ["baseline.json", "gold/fr-amf-001.json"])
+def test_evaluation_cli_reports_excessive_json_nesting(evaluation_cli, tmp_path, filename, capsys):
+    assert evaluation_cli(["--update-baseline"]) == 0
+    depth = 10_000
+    (tmp_path / filename).write_text("[" * depth + '"private-example"' + "]" * depth)
+    before = {p.name: p.read_bytes() for p in tmp_path.glob("*.json")}
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli(["--update-baseline"])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "Cannot" in error and "private-example" not in error
+    assert {p.name: p.read_bytes() for p in tmp_path.glob("*.json")} == before
