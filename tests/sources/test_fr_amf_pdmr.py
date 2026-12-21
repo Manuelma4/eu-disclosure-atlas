@@ -917,7 +917,18 @@ def test_failed_rollback_retains_the_previous_report(evaluation_cli, tmp_path, m
     assert (tmp_path / "baseline.json").read_bytes() == baseline
     backup, = tmp_path.glob("*/previous.json")
     assert backup.read_text() == "previous report"
-    assert str(backup.relative_to(tmp_path)) in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "Baseline save and rollback failed" in error
+    assert str(backup.relative_to(tmp_path)) in error
+    report = tmp_path / "results.json"
+    assert "deterministic" in json.loads(report.read_bytes())
+
+    # After the filesystem recovers, restore a copy and retain the evidence.
+    restored = tmp_path / "restored.json"
+    restored.write_bytes(backup.read_bytes())
+    restored.replace(report)
+    assert report.read_bytes() == backup.read_bytes()
+    assert (tmp_path / "baseline.json").read_bytes() == baseline
 
 
 @pytest.mark.parametrize("filename", ["baseline.json", "gold/fr-amf-001.json"])

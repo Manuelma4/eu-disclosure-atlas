@@ -33,6 +33,29 @@ but a missing ID or changed path set for a previous filing exits with
 code 2 before either file is written. For intentional coverage changes,
 review the gold diff and archive the old baseline before creating a new one.
 
+## Recover a report after a failed rollback
+
+If the CLI prints `Baseline save and rollback failed`, the old baseline
+is still in place but `results.json` can contain the new scores. Pause
+readers and writers before retrying. The error gives the path to the
+previous report relative to the directory containing `run_eval.py`.
+
+1. Find the exact `.amf-save-…/previous.json` named in the error. A retained
+   `baseline.json` in that directory is the unaccepted candidate.
+2. Check the baseline in the evaluation directory against the last accepted
+   version. Keep the candidate report separately if you need to inspect it.
+3. Once the filesystem problem is resolved, copy `previous.json` to a
+   temporary file in the evaluation directory and rename that file over
+   `results.json`. Compare the restored bytes with `previous.json` before
+   resuming readers or removing the recovery directory.
+
+Reproduce both rename failures and the manual restore in a temporary
+directory from the repository root with the project environment active.
+
+```bash
+python -m pytest -q tests/sources/test_fr_amf_pdmr.py -k failed_rollback_retains_the_previous_report
+```
+
 ## Review a candidate baseline without changing tracked files
 
 From the repository root, use the project environment and a temporary copy
