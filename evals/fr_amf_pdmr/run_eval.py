@@ -16,6 +16,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from disclosure_atlas.connectors.fr_amf_pdmr import TemplateError, normalized_view, parse_template
 from disclosure_atlas.extraction import ExtractionError, LLMExtractor, provider_from_env
@@ -54,6 +55,33 @@ def regressions(report: Report, baseline: dict) -> list[str]:
         if s is None or s.precision < floor["precision"] - 1e-9 or s.recall < floor["recall"] - 1e-9:
             out.append(name)
     return out
+
+
+def save_reports(results: dict, updated: dict | None) -> None:
+    """Stage complete documents and undo the first replacement if the second fails."""
+    results_path = HERE / "results.json"
+    baseline_path = HERE / "baseline.json"
+    with TemporaryDirectory(dir=HERE) as folder:
+        stage = Path(folder)
+        report = stage / results_path.name
+        report.write_text(json.dumps(results, indent=1, default=str) + "\n", encoding="utf-8")
+        if updated is None:
+            report.replace(results_path)
+            return
+        floor = stage / baseline_path.name
+        floor.write_text(json.dumps(updated, indent=1) + "\n", encoding="utf-8")
+        previous = stage / "previous.json"
+        if results_path.exists():
+            previous.hardlink_to(results_path)
+        report.replace(results_path)
+        try:
+            floor.replace(baseline_path)
+        except OSError:
+            if previous.exists():
+                previous.replace(results_path)
+            else:
+                results_path.unlink()
+            raise
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -121,13 +149,17 @@ def main(argv: list[str] | None = None) -> int:
                     f"**{micro['precision']:.4f}**, micro recall **{micro['recall']:.4f}**.", "",
                     *table(llm, None), ""]
 
-    (HERE / "results.json").write_text(json.dumps(results, indent=1, default=str) + "\n")
-    print("\n".join(out))
+    updated = None
     if args.update_baseline:
         fields = {k: {"precision": v["precision"], "recall": v["recall"]}
                   for k, v in results["deterministic"]["fields"].items()}
         updated = {"filings": filings, "label_coverage_sha256": label_coverage(gold), "fields": fields}
-        baseline_path.write_text(json.dumps(updated, indent=1) + "\n")
+    try:
+        save_reports(results, updated)
+    except OSError:
+        parser.error("Cannot save evaluation outputs. Check directory permissions and available space.")
+    print("\n".join(out))
+    if args.update_baseline:
         return 0
     failed = regressions(det, baseline) if baseline else []
     if failed:

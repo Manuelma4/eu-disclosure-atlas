@@ -12,6 +12,12 @@ ATLAS_LLM_PROVIDER=ollama ATLAS_LLM_MODEL=qwen3.5:9b \
 python evals/fr_amf_pdmr/run_eval.py --update-baseline     # accept new deterministic scores as the floor
 ```
 
+The runner stages complete files in the evaluation directory. If the baseline
+replacement fails, it attempts to restore the previous report. A save error
+exits with code 2. Run one writer at a time on a filesystem with hard links.
+After a process crash between replacements, check both files before accepting
+the new scores. Each replacement is atomic individually.
+
 Each run checks `baseline.json` before replacing `results.json`. The baseline
 must have at least one named field, with numeric precision and recall in
 [0, 1] and no duplicate keys. Missing or invalid baselines produce exit code

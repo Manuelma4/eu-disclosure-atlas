@@ -700,6 +700,37 @@ def evaluation_cli(tmp_path):
     return main
 
 
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("failure", ["write", "replace"])
+def test_failed_baseline_save_preserves_previous_outputs(evaluation_cli, tmp_path, monkeypatch, existing, failure):
+    if existing:
+        assert evaluation_cli(["--update-baseline"]) == 0
+        (tmp_path / "results.json").write_text("{}")
+    before = {p.name: p.read_bytes() for p in tmp_path.glob("*.json")}
+    write, replace = Path.write_text, Path.replace
+
+    def short_write(path, data, **kwargs):
+        if path.name == "baseline.json":
+            write(path, data[:7])
+            raise OSError("disk full")
+        return write(path, data, **kwargs)
+
+    def fail_replace(path, target):
+        if target == tmp_path / "baseline.json":
+            raise OSError("rename failed")
+        return replace(path, target)
+
+    if failure == "write":
+        monkeypatch.setattr(Path, "write_text", short_write)
+    else:
+        monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli(["--update-baseline"])
+    assert exc.value.code == 2
+    assert {p.name: p.read_bytes() for p in tmp_path.glob("*.json")} == before
+    assert {p.name for p in tmp_path.iterdir()} == {"gold", "run_eval.py", *before}
+
+
 def test_evaluation_cli_requires_explicit_baseline_creation(evaluation_cli, tmp_path):
     with pytest.raises(SystemExit) as exc:
         evaluation_cli([])
