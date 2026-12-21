@@ -786,7 +786,9 @@ def test_baseline_update_allows_new_filings(evaluation_cli, tmp_path):
     second = "fr-amf-002.json"
     (tmp_path / "gold" / second).write_bytes((EVAL_DIR / "gold" / second).read_bytes())
     assert evaluation_cli(["--update-baseline"]) == 0
-    assert load_baseline(tmp_path / "baseline.json")["filings"] == ["fr-amf-001", "fr-amf-002"]
+    baseline = load_baseline(tmp_path / "baseline.json")
+    assert baseline["filings"] == ["fr-amf-001", "fr-amf-002"]
+    assert baseline["label_coverage_sha256"] == label_coverage(load_gold(tmp_path / "gold"))
 
 
 @pytest.mark.parametrize("problem", ["empty", "malformed", "labels"])
@@ -875,3 +877,20 @@ def test_live_listing_and_documents_parse(tmp_path):
     rows, missing_dates = con.execute(
         "SELECT count(*), count(*) FILTER (WHERE transaction_date IS NULL) FROM insider_transactions").fetchone()
     assert rows >= 1 and missing_dates == 0
+
+
+def test_baseline_refresh_checks_unchanged_coverage_once(evaluation_cli, tmp_path, monkeypatch):
+    visits = []
+
+    def track(cases):
+        batch = list(cases)
+        visits.append(len(batch))
+        return label_coverage(batch)
+
+    monkeypatch.setitem(evaluation_cli.__globals__, "label_coverage", track)
+    assert evaluation_cli(["--update-baseline"]) == 0
+    before = load_baseline(tmp_path / "baseline.json")
+    visits.clear()
+    assert evaluation_cli(["--update-baseline"]) == 0
+    assert visits == [1]
+    assert load_baseline(tmp_path / "baseline.json") == before

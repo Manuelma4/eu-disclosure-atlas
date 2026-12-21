@@ -109,10 +109,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.update_baseline and baseline and set(baseline.get("filings", [])) - set(filings):
         parser.error("Cannot update baseline.json without all previously evaluated filings.")
 
+    coverage = None
     if args.update_baseline and baseline and "label_coverage_sha256" in baseline:
         previous = set(baseline["filings"])
-        if label_coverage(case for case in gold if case.id in previous) != baseline["label_coverage_sha256"]:
+        checked = label_coverage(case for case in gold if case.id in previous)
+        if checked != baseline["label_coverage_sha256"]:
             parser.error("Cannot update baseline.json after changes to existing gold label coverage.")
+
+        # Only a refresh of the exact filing set can reuse the checked digest.
+        if previous == set(filings):
+            coverage = checked
 
     started = time.perf_counter()
     det = score([(case, deterministic(case.text)) for case in gold], normalize=normalized_view)
@@ -153,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.update_baseline:
         fields = {k: {"precision": v["precision"], "recall": v["recall"]}
                   for k, v in results["deterministic"]["fields"].items()}
-        updated = {"filings": filings, "label_coverage_sha256": label_coverage(gold), "fields": fields}
+        updated = {"filings": filings, "label_coverage_sha256": coverage or label_coverage(gold), "fields": fields}
     try:
         save_reports(results, updated)
     except OSError:
