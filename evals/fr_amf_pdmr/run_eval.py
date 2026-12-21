@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 
 from disclosure_atlas.connectors.fr_amf_pdmr import TemplateError, normalized_view, parse_template
 from disclosure_atlas.extraction import ExtractionError, LLMExtractor, provider_from_env
@@ -57,12 +58,17 @@ def regressions(report: Report, baseline: dict) -> list[str]:
     return out
 
 
+class RollbackError(OSError):
+    """The old report needs manual recovery after a failed baseline update."""
+
+
 def save_reports(results: dict, updated: dict | None) -> None:
     """Stage complete documents and undo the first replacement if the second fails."""
     results_path = HERE / "results.json"
     baseline_path = HERE / "baseline.json"
-    with TemporaryDirectory(dir=HERE) as folder:
-        stage = Path(folder)
+    stage = Path(mkdtemp(prefix=".amf-save-", dir=HERE))
+    keep_backup = False
+    try:
         report = stage / results_path.name
         report.write_text(json.dumps(results, indent=1, default=str) + "\n", encoding="utf-8")
         if updated is None:
@@ -78,10 +84,18 @@ def save_reports(results: dict, updated: dict | None) -> None:
             floor.replace(baseline_path)
         except OSError:
             if previous.exists():
-                previous.replace(results_path)
+                try:
+                    previous.replace(results_path)
+                except OSError as exc:
+                    keep_backup = True
+                    raise RollbackError(f"Restore results.json from {previous.relative_to(HERE)} "
+                                        "in the evaluation directory.") from exc
             else:
                 results_path.unlink()
             raise
+    finally:
+        if not keep_backup:
+            shutil.rmtree(stage)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -162,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
         updated = {"filings": filings, "label_coverage_sha256": coverage or label_coverage(gold), "fields": fields}
     try:
         save_reports(results, updated)
+    except RollbackError as exc:
+        parser.error(f"Baseline save and rollback failed. {exc}")
     except OSError:
         parser.error("Cannot save evaluation outputs. Check directory permissions and available space.")
     print("\n".join(out))

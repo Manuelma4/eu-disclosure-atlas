@@ -700,11 +700,14 @@ def evaluation_cli(tmp_path):
     return main
 
 
-@pytest.mark.parametrize("existing", [True, False])
-@pytest.mark.parametrize("failure", ["write", "replace"])
+@pytest.mark.parametrize("existing", ["both", "baseline", "neither"])
+@pytest.mark.parametrize("failure", ["write", "baseline.json", "results.json"])
 def test_failed_baseline_save_preserves_previous_outputs(evaluation_cli, tmp_path, monkeypatch, existing, failure):
-    if existing:
+    if existing != "neither":
         assert evaluation_cli(["--update-baseline"]) == 0
+    if existing == "baseline":
+        (tmp_path / "results.json").unlink()
+    elif existing == "both":
         (tmp_path / "results.json").write_text("{}")
     before = {p.name: p.read_bytes() for p in tmp_path.glob("*.json")}
     write, replace = Path.write_text, Path.replace
@@ -716,7 +719,7 @@ def test_failed_baseline_save_preserves_previous_outputs(evaluation_cli, tmp_pat
         return write(path, data, **kwargs)
 
     def fail_replace(path, target):
-        if target == tmp_path / "baseline.json":
+        if target == tmp_path / failure:
             raise OSError("rename failed")
         return replace(path, target)
 
@@ -894,3 +897,24 @@ def test_baseline_refresh_checks_unchanged_coverage_once(evaluation_cli, tmp_pat
     assert evaluation_cli(["--update-baseline"]) == 0
     assert visits == [1]
     assert load_baseline(tmp_path / "baseline.json") == before
+
+
+def test_failed_rollback_retains_the_previous_report(evaluation_cli, tmp_path, monkeypatch, capsys):
+    assert evaluation_cli(["--update-baseline"]) == 0
+    baseline = (tmp_path / "baseline.json").read_bytes()
+    (tmp_path / "results.json").write_text("previous report")
+    replace = Path.replace
+
+    def fail_twice(path, target):
+        if path.name in {"baseline.json", "previous.json"}:
+            raise OSError("rename failed")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_twice)
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli(["--update-baseline"])
+    assert exc.value.code == 2
+    assert (tmp_path / "baseline.json").read_bytes() == baseline
+    backup, = tmp_path.glob("*/previous.json")
+    assert backup.read_text() == "previous report"
+    assert str(backup.relative_to(tmp_path)) in capsys.readouterr().err

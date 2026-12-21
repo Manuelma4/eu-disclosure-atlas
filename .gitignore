@@ -40,6 +40,7 @@ infra/tofu/modules/*/.terraform.lock.hcl
 
 # Evaluation run reports (regenerated; summarize notable runs in evals/*/README.md)
 evals/*/results/
+evals/fr_amf_pdmr/.amf-save-*/
 
 # Local assistant and editor tooling (kept on the developer machine, not in the repository)
 CLAUDE.md
