@@ -154,6 +154,9 @@ def same(gold: Any, predicted: Any) -> bool:
     if isinstance(gold, bool) or isinstance(predicted, bool):
         return gold is predicted
     if isinstance(gold, float) or isinstance(predicted, float):
+        # Numeric tolerance must not turn a text identifier such as "0007" into 7.
+        if not isinstance(gold, (int, float)) or not isinstance(predicted, (int, float)):
+            return False
         try:
             return math.isclose(float(gold), float(predicted), rel_tol=1e-9, abs_tol=1e-9)
         except (TypeError, ValueError, OverflowError):

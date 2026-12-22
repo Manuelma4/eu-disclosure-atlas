@@ -600,6 +600,19 @@ def test_extreme_normalized_integer_scores_as_a_mismatch(expected, actual):
     assert report.errors == [("fixture", "normalized.volume", expected, actual)]
 
 
+@pytest.mark.parametrize(("expected", "actual"), [("0007", 7.0), (7.0, "7"), ("1e3", 1000.0)])
+def test_evaluation_preserves_numeric_looking_text(expected, actual):
+    from disclosure_atlas.extraction.evaluation import GoldCase
+
+    labels = parse_template(amf_text())
+    case = GoldCase("fixture", "fixture", labels, {"reference": expected, "volume": 7})
+    report = score([(case, labels)], normalize=lambda _: {"reference": actual, "volume": 7.0})
+    field = report.fields["normalized.reference"]
+    assert (field.tp, field.fp, field.fn) == (0, 1, 1)
+    assert report.fields["normalized.volume"].tp == 1
+    assert report.errors == [("fixture", "normalized.reference", expected, actual)]
+
+
 @pytest.mark.parametrize(("expected", "actual"), [(True, 1), (0, False), (False, 0.0), (1.0, True)])
 def test_evaluation_distinguishes_normalized_flags_from_numbers(expected, actual):
     from disclosure_atlas.extraction.evaluation import GoldCase
