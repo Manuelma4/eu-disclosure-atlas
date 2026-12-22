@@ -59,7 +59,7 @@ def regressions(report: Report, baseline: dict) -> list[str]:
 
 
 class RollbackError(OSError):
-    """The old report needs manual recovery after a failed baseline update."""
+    """The report needs manual recovery after a failed baseline update."""
 
 
 def save_reports(results: dict, updated: dict | None) -> None:
@@ -77,13 +77,14 @@ def save_reports(results: dict, updated: dict | None) -> None:
         floor = stage / baseline_path.name
         floor.write_text(json.dumps(updated, indent=1) + "\n", encoding="utf-8")
         previous = stage / "previous.json"
-        if results_path.exists():
+        had_report = results_path.exists()
+        if had_report:
             previous.hardlink_to(results_path)
         report.replace(results_path)
         try:
             floor.replace(baseline_path)
         except OSError:
-            if previous.exists():
+            if had_report:
                 try:
                     previous.replace(results_path)
                 except OSError as exc:
@@ -91,7 +92,11 @@ def save_reports(results: dict, updated: dict | None) -> None:
                     raise RollbackError(f"Restore results.json from {previous.relative_to(HERE)} "
                                         "in the evaluation directory.") from exc
             else:
-                results_path.unlink()
+                try:
+                    results_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    raise RollbackError("Remove the unaccepted results.json in the evaluation "
+                                        "directory before retrying. There was no previous report.") from exc
             raise
     finally:
         if not keep_backup:

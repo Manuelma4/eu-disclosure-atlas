@@ -37,8 +37,14 @@ review the gold diff and archive the old baseline before creating a new one.
 
 If the CLI prints `Baseline save and rollback failed`, the old baseline
 is still in place but `results.json` can contain the new scores. Pause
-readers and writers before retrying. The error gives the path to the
-previous report relative to the directory containing `run_eval.py`.
+readers and writers before retrying.
+
+If the error says there was no previous report, check the accepted baseline,
+move the unaccepted `results.json` out of the evaluation directory and rerun
+the evaluation without `--update-baseline`. There is no backup to restore.
+
+If a report existed, the error gives its backup path relative to the
+directory containing `run_eval.py`.
 
 1. Find the exact `.amf-save-…/previous.json` named in the error. A retained
    `baseline.json` in that directory is the unaccepted candidate.
@@ -49,11 +55,11 @@ previous report relative to the directory containing `run_eval.py`.
    `results.json`. Compare the restored bytes with `previous.json` before
    resuming readers or removing the recovery directory.
 
-Reproduce both rename failures and the manual restore in a temporary
+Reproduce both recovery paths in a temporary
 directory from the repository root with the project environment active.
 
 ```bash
-python -m pytest -q tests/sources/test_fr_amf_pdmr.py -k failed_rollback_retains_the_previous_report
+python -m pytest -q tests/sources/test_fr_amf_pdmr.py -k failed_rollback
 ```
 
 ## Review a candidate baseline without changing tracked files

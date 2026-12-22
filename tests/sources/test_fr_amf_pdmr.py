@@ -980,3 +980,40 @@ def test_regression_summary_counts_missing_fields_without_echoing_baseline_keys(
     assert output.err == "Baseline fields missing from the report: 2\n"
     assert all(name not in output.out for name in fields)
     assert (tmp_path / "results.json").is_file()
+
+
+def test_failed_rollback_without_previous_report_identifies_unaccepted_results(
+    evaluation_cli, tmp_path, monkeypatch, capsys
+):
+    assert evaluation_cli(["--update-baseline"]) == 0
+    baseline = tmp_path / "baseline.json"
+    accepted = baseline.read_bytes()
+    report = tmp_path / "results.json"
+    report.unlink()
+    replace, unlink = Path.replace, Path.unlink
+
+    def fail_baseline(path, target):
+        if target == baseline:
+            raise OSError("rename failed")
+        return replace(path, target)
+
+    def fail_cleanup(path, *args, **kwargs):
+        if path == report:
+            raise OSError("cleanup failed")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_baseline)
+        patch.setattr(Path, "unlink", fail_cleanup)
+        with pytest.raises(SystemExit) as exc:
+            evaluation_cli(["--update-baseline"])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "Baseline save and rollback failed" in error
+    assert "Remove the unaccepted results.json" in error
+    assert baseline.read_bytes() == accepted
+    assert "deterministic" in json.loads(report.read_bytes())
+    assert not list(tmp_path.glob(".amf-save-*"))
+    report.unlink()
+    assert evaluation_cli([]) == 0
+    assert report.is_file() and baseline.read_bytes() == accepted
