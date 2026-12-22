@@ -112,8 +112,11 @@ def main(argv: list[str] | None = None) -> int:
         if not args.update_baseline:
             parser.error("Missing baseline.json. Restore it or explicitly create it with --update-baseline.")
         baseline = None
-    except (OSError, ValueError) as exc:
-        parser.error(f"Cannot read baseline.json ({exc})")
+    except OSError:
+        parser.error("Cannot read baseline.json. Check the file and directory permissions.")
+    except ValueError:
+        # Duplicate keys and invalid metric names may contain source text.
+        parser.error("Cannot read baseline.json. Check JSON syntax, unique keys, coverage and metric ranges.")
     try:
         gold = load_gold(args.gold)
     except (OSError, ValueError):

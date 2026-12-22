@@ -943,3 +943,17 @@ def test_evaluation_cli_reports_excessive_json_nesting(evaluation_cli, tmp_path,
     error = capsys.readouterr().err
     assert "Cannot" in error and "private-example" not in error
     assert {p.name: p.read_bytes() for p in tmp_path.glob("*.json")} == before
+
+
+@pytest.mark.parametrize("raw", [
+    '{"fields":{"private-example":{},"private-example":{}}}',
+    '{"fields":{"private-example":{"precision":2,"recall":1}}}',
+])
+def test_baseline_diagnostics_do_not_echo_input_fields(evaluation_cli, tmp_path, capsys, raw):
+    (tmp_path / "baseline.json").write_text(raw)
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli([])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "Cannot read baseline.json" in error and "private-example" not in error
+    assert not (tmp_path / "results.json").exists()
