@@ -970,3 +970,13 @@ def test_baseline_diagnostics_do_not_echo_input_fields(evaluation_cli, tmp_path,
     error = capsys.readouterr().err
     assert "Cannot read baseline.json" in error and "private-example" not in error
     assert not (tmp_path / "results.json").exists()
+
+
+def test_regression_summary_counts_missing_fields_without_echoing_baseline_keys(evaluation_cli, tmp_path, capsys):
+    fields = {name: {"precision": 1, "recall": 1} for name in ("private-example", "second\nline")}
+    (tmp_path / "baseline.json").write_text(json.dumps({"fields": fields}))
+    assert evaluation_cli([]) == 1
+    output = capsys.readouterr()
+    assert output.err == "Baseline fields missing from the report: 2\n"
+    assert all(name not in output.out for name in fields)
+    assert (tmp_path / "results.json").is_file()

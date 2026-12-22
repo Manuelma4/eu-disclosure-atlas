@@ -188,7 +188,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     failed = regressions(det, baseline) if baseline else []
     if failed:
-        print(f"Regressed fields: {', '.join(failed)}", file=sys.stderr)
+        # Only identify fields present in the report. An unmatched baseline
+        # key may contain arbitrary text, including newlines.
+        scored = [name for name in failed if name in det.fields]
+        if scored:
+            print(f"Regressed fields: {', '.join(scored)}", file=sys.stderr)
+        if len(scored) < len(failed):
+            print(f"Baseline fields missing from the report: {len(failed) - len(scored)}", file=sys.stderr)
         return 1
     return 0
 
