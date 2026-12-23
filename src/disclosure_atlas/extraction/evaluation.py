@@ -50,10 +50,14 @@ def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return fields
 
 
+def _report_name(value: Any) -> bool:
+    """Names appear verbatim in Markdown and terminal diagnostics."""
+    return isinstance(value, str) and bool(value.strip()) and value.isprintable() and "|" not in value and "`" not in value
+
+
 def _checked_normalized(fields: Any, source: str) -> dict[str, Any]:
     if not isinstance(fields, dict) or any(
-        # Names appear verbatim in Markdown table cells and terminal diagnostics.
-        not isinstance(key, str) or not key.strip() or not key.isprintable() or "|" in key or "`" in key
+        not _report_name(key)
         or (value is not None and not isinstance(value, (str, bool, int, float)))
         or (isinstance(value, float) and not math.isfinite(value))
         for key, value in fields.items()
@@ -105,7 +109,7 @@ def load_gold(folder: Path | str) -> list[GoldCase]:
         if not isinstance(raw, dict):
             raise ValueError(f"Expected a filing object in {path.name}")
         case_id = raw.get("id")
-        if not isinstance(case_id, str) or not case_id.strip() or case_id in seen:
+        if not _report_name(case_id) or case_id in seen:
             raise ValueError(f"Expected a unique, nonblank filing ID in {path.name}")
         if not isinstance(raw.get("text"), str) or not raw["text"].strip():
             raise ValueError(f"Expected nonblank filing text in {path.name}")
@@ -231,7 +235,7 @@ def score(pairs: Iterable[tuple[GoldCase, Prediction]],
     report = Report()
     seen: set[str] = set()
     for case, predicted in pairs:
-        if not isinstance(case.id, str) or not case.id.strip():
+        if not _report_name(case.id):
             raise ValueError("Expected a nonblank filing ID in evaluation")
         if case.id in seen:
             raise ValueError(f"Duplicate filing ID {case.id!r} in evaluation")

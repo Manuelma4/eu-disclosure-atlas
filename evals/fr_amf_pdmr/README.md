@@ -122,6 +122,10 @@ score means "no disagreement found by a careful reader", not an independent doub
 the set is as a regression gate and as a benchmark for the LLM path.
 
 ## Scoring
+Gold filing IDs and normalized field names must be printable, nonblank
+strings without pipes or backticks. The CLI prints both in Markdown and
+rejects invalid names before writing results or updating the baseline.
+
 Use one prediction per filing ID in each evaluation. If prediction batches
 overlap, the scorer rejects the repeated ID even when one prediction failed.
 Score the deterministic parser and the fallback in separate runs so retries

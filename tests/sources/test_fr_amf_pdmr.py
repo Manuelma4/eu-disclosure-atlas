@@ -1019,12 +1019,17 @@ def test_failed_rollback_without_previous_report_identifies_unaccepted_results(
     assert report.is_file() and baseline.read_bytes() == accepted
 
 
+@pytest.mark.parametrize("target", ["normalized", "id"])
 @pytest.mark.parametrize("name", ["line\nprivate-example", "x|private-example", "x`private-example",
                                   "private-example\x1b", "private-example\ud800"])
-def test_normalized_names_cannot_break_the_evaluation_table(evaluation_cli, tmp_path, capsys, name):
+def test_report_names_cannot_break_evaluation_output(evaluation_cli, tmp_path, capsys, target, name):
     path = tmp_path / "gold/fr-amf-001.json"
     case = json.loads(path.read_text())
-    case["normalized"][name] = True
+    if target == "id":
+        case["id"] = name
+        case["normalized"]["extra"] = True  # Force a mismatch in the report.
+    else:
+        case["normalized"][name] = True
     path.write_text(json.dumps(case))
     with pytest.raises(SystemExit) as exc:
         evaluation_cli(["--update-baseline"])
