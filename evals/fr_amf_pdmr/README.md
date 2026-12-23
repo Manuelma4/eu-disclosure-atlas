@@ -34,7 +34,12 @@ without printing the filing contents. Restore the tracked baseline for a compari
 only to create a missing baseline or deliberately replace a valid one after
 reviewing the scores. Updates record the sorted filing IDs and require
 every previous ID, even when using a custom `--gold` directory. A subset
-can be scored without updating the baseline. The tracked baseline also records
+can be scored without updating the baseline. The runner reports missing and
+added filing counts on stderr when the filing IDs differ. For matching IDs,
+it warns if the recorded label paths changed. A zero exit code means the
+scores met the field thresholds, even when coverage differs.
+
+The tracked baseline also records
 a SHA-256 digest of non-null label paths per filing, including normalized
 fields and array indices. An update may add filings or correct values,
 but a missing ID or changed path set for a previous filing exits with

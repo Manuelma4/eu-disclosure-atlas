@@ -1056,3 +1056,25 @@ def test_staging_cleanup_warning_preserves_evaluation_exit_status(evaluation_cli
     assert error.count("Could not remove staging directory .amf-save-") == 2
     assert "Baseline fields missing from the report: 1" in error
     assert "private-example" not in error
+
+
+def test_comparison_distinguishes_changed_filings_from_changed_labels(evaluation_cli, tmp_path, capsys):
+    assert evaluation_cli(["--update-baseline"]) == 0
+    assert evaluation_cli([]) == 0
+    assert "coverage" not in capsys.readouterr().err
+    baseline = tmp_path / "baseline.json"
+    original = baseline.read_bytes()
+    path = tmp_path / "gold/fr-amf-001.json"
+    case = json.loads(path.read_text())
+    case["id"] = "replacement-example"
+    path.write_text(json.dumps(case))
+    assert evaluation_cli([]) == 0
+    error = capsys.readouterr().err
+    assert "Filing coverage differs (1 missing, 1 added)" in error
+    assert "replacement-example" not in error
+    case["id"] = "fr-amf-001"
+    case["normalized"]["extra"] = True
+    path.write_text(json.dumps(case))
+    assert evaluation_cli([]) == 0
+    assert "Label coverage differs" in capsys.readouterr().err
+    assert baseline.read_bytes() == original

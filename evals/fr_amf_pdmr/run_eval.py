@@ -135,6 +135,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.update_baseline and baseline and set(baseline.get("filings", [])) - set(filings):
         parser.error("Cannot update baseline.json without all previously evaluated filings.")
 
+    if not args.update_baseline and baseline and "filings" in baseline:
+        previous = set(baseline["filings"])
+        current = set(filings)
+        if previous != current:
+            print(f"Warning: Filing coverage differs ({len(previous - current)} missing, "
+                  f"{len(current - previous)} added) relative to baseline.json.", file=sys.stderr)
+        elif "label_coverage_sha256" in baseline and label_coverage(gold) != baseline["label_coverage_sha256"]:
+            print("Warning: Label coverage differs from baseline.json.", file=sys.stderr)
+
     coverage = None
     if args.update_baseline and baseline and "label_coverage_sha256" in baseline:
         previous = set(baseline["filings"])
