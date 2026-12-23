@@ -1034,3 +1034,25 @@ def test_normalized_names_cannot_break_the_evaluation_table(evaluation_cli, tmp_
     assert "private-example" not in output.out + output.err
     assert not (tmp_path / "baseline.json").exists()
     assert not (tmp_path / "results.json").exists()
+
+
+def test_staging_cleanup_warning_preserves_evaluation_exit_status(evaluation_cli, tmp_path, monkeypatch, capsys):
+    import shutil
+
+    def fail_cleanup(path):
+        assert path.parent == tmp_path and path.name.startswith(".amf-save-")
+        raise OSError("private-example")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", fail_cleanup)
+        assert evaluation_cli(["--update-baseline"]) == 0
+        baseline = tmp_path / "baseline.json"
+        saved = json.loads(baseline.read_bytes())
+        assert saved["fields"] and "deterministic" in json.loads((tmp_path / "results.json").read_bytes())
+        saved["fields"]["missing"] = {"precision": 1, "recall": 1}
+        baseline.write_text(json.dumps(saved))
+        assert evaluation_cli([]) == 1
+    error = capsys.readouterr().err
+    assert error.count("Could not remove staging directory .amf-save-") == 2
+    assert "Baseline fields missing from the report: 1" in error
+    assert "private-example" not in error

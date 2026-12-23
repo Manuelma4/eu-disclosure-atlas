@@ -100,7 +100,11 @@ def save_reports(results: dict, updated: dict | None) -> None:
             raise
     finally:
         if not keep_backup:
-            shutil.rmtree(stage)
+            try:
+                shutil.rmtree(stage)
+            except OSError:
+                # Cleanup must not hide a rollback diagnostic or change a completed score.
+                print(f"Warning: Could not remove staging directory {stage.name}.", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:

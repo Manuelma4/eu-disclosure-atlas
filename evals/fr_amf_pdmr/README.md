@@ -15,6 +15,10 @@ python evals/fr_amf_pdmr/run_eval.py --update-baseline     # accept new determin
 The runner stages complete files in the evaluation directory. If the baseline
 replacement fails, it attempts to restore the previous report. A save error
 exits with code 2. Run one writer at a time on a filesystem with hard links.
+If cleanup fails, the warning names the staging directory. Check for a retained
+backup there before removing it. The evaluation exit code still reflects the
+save and regression checks.
+
 After a process crash between replacements, check both files before accepting
 the new scores. Each replacement is atomic individually.
 
