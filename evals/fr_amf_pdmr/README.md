@@ -18,6 +18,10 @@ exits with code 2. Run one writer at a time on a filesystem with hard links.
 After a process crash between replacements, check both files before accepting
 the new scores. Each replacement is atomic individually.
 
+Normalized field names appear in the Markdown report. Use printable names
+without pipes or backticks. Indexed paths such as `transactions[0].isin`
+are valid. Invalid names in gold files stop the run before either output changes.
+
 Each run checks `baseline.json` before replacing `results.json`. The baseline
 must have at least one named field, with numeric precision and recall in
 [0, 1] and no duplicate keys. Missing or invalid baselines produce exit code

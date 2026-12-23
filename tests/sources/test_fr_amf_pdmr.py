@@ -1017,3 +1017,20 @@ def test_failed_rollback_without_previous_report_identifies_unaccepted_results(
     report.unlink()
     assert evaluation_cli([]) == 0
     assert report.is_file() and baseline.read_bytes() == accepted
+
+
+@pytest.mark.parametrize("name", ["line\nprivate-example", "x|private-example", "x`private-example",
+                                  "private-example\x1b", "private-example\ud800"])
+def test_normalized_names_cannot_break_the_evaluation_table(evaluation_cli, tmp_path, capsys, name):
+    path = tmp_path / "gold/fr-amf-001.json"
+    case = json.loads(path.read_text())
+    case["normalized"][name] = True
+    path.write_text(json.dumps(case))
+    with pytest.raises(SystemExit) as exc:
+        evaluation_cli(["--update-baseline"])
+    assert exc.value.code == 2
+    output = capsys.readouterr()
+    assert "Cannot load gold" in output.err
+    assert "private-example" not in output.out + output.err
+    assert not (tmp_path / "baseline.json").exists()
+    assert not (tmp_path / "results.json").exists()

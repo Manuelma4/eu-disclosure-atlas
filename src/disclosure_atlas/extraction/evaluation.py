@@ -52,7 +52,8 @@ def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def _checked_normalized(fields: Any, source: str) -> dict[str, Any]:
     if not isinstance(fields, dict) or any(
-        not isinstance(key, str) or not key.strip()
+        # Names appear verbatim in Markdown table cells and terminal diagnostics.
+        not isinstance(key, str) or not key.strip() or not key.isprintable() or "|" in key or "`" in key
         or (value is not None and not isinstance(value, (str, bool, int, float)))
         or (isinstance(value, float) and not math.isfinite(value))
         for key, value in fields.items()
