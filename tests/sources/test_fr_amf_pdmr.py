@@ -571,6 +571,19 @@ def test_scoring_cannot_count_a_filing_twice_across_prediction_batches():
         score(iter([(first, labels), (second, None), (first, None)]))
 
 
+def test_label_coverage_cannot_hide_a_filing_by_overwriting_its_paths():
+    from disclosure_atlas.extraction.evaluation import GoldCase
+
+    labels = parse_template(amf_text())
+    first = GoldCase("first", "fixture", labels, {"volume": 5})
+    second = GoldCase("second", "fixture", labels, {})
+    assert label_coverage(iter([first, second])) == label_coverage([second, first])
+    with pytest.raises(ValueError, match="Duplicate filing ID"):
+        label_coverage(iter([first, second, GoldCase("first", "fixture", labels, {})]))
+    with pytest.raises(ValueError, match="nonblank filing ID"):
+        label_coverage([GoldCase("  ", "fixture", labels, {})])
+
+
 def test_evaluation_requires_gold_documents(tmp_path):
     with pytest.raises(ValueError, match="No labelled filings"):
         load_gold(tmp_path)

@@ -18,7 +18,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -143,10 +143,18 @@ def flatten(value: Any, prefix: str = "") -> dict[str, Any]:
     return {prefix: value}
 
 
+def _check_filing_id(case_id: str, seen: Container[str]) -> None:
+    if not _report_name(case_id):
+        raise ValueError("Expected a nonblank filing ID in evaluation")
+    if case_id in seen:
+        raise ValueError(f"Duplicate filing ID {case_id!r} in evaluation")
+
+
 def label_coverage(cases: Iterable[GoldCase]) -> str:
     """Fingerprint scored gold paths per filing, retaining transaction and line indices."""
     paths = {}
     for case in cases:
+        _check_filing_id(case.id, paths)
         fields = flatten(case.labels)
         fields.update({f"normalized.{key}": value for key, value in case.normalized.items()})
         paths[case.id] = sorted(key for key, value in fields.items() if value is not None)
@@ -235,10 +243,7 @@ def score(pairs: Iterable[tuple[GoldCase, Prediction]],
     report = Report()
     seen: set[str] = set()
     for case, predicted in pairs:
-        if not _report_name(case.id):
-            raise ValueError("Expected a nonblank filing ID in evaluation")
-        if case.id in seen:
-            raise ValueError(f"Duplicate filing ID {case.id!r} in evaluation")
+        _check_filing_id(case.id, seen)
         seen.add(case.id)
         report.documents += 1
         gold = flatten(case.labels)
