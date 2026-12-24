@@ -85,8 +85,8 @@ _SCOPED_DIRECTOR = re.compile(
     r"(?:des\s+fonctions\b|de\s+(?P<company>[^,;\n]+),\s*filiale\b)", re.I,
 )
 _OFF_VENUE = re.compile(
-    r"\bhors (de )?(la )?(plate-?forme|plateforme|march[ée])|outside|off[- ]market|over[- ]the[- ]counter|"
-    r"gr[ée] [àa] gr[ée]|\bOTC\b",
+    r"\bhors (?:(?:de )?(?:la |tout |toute )?|du |d['’]une? )(?:plate-?forme|march[ée])\b|"
+    r"\b(?:outside|off[- ](?:market|venue)|over[- ]the[- ]counter|gr[ée] [àa] gr[ée]|OTC)\b",
     re.I,
 )
 _REFERENCE = re.compile(r"^(?P<isin>[A-Z]{2}[A-Z0-9]{9}\d)\s*-\s*DD\d+$")

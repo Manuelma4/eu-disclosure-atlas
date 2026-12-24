@@ -1083,3 +1083,18 @@ def test_comparison_distinguishes_changed_filings_from_changed_labels(evaluation
     assert evaluation_cli([]) == 0
     assert "Label coverage differs" in capsys.readouterr().err
     assert baseline.read_bytes() == original
+
+
+@pytest.mark.parametrize("venue, on_venue", [
+    ("Hors d'une plateforme de négociation", False),
+    ("Hors d’une plate-forme de négociation", False),
+    ("Hors du marché réglementé", False),
+    ("Hors de tout marché", False),
+    ("Off-venue", False),
+    ("Outside a trading venue", False),
+    ("Outsider Exchange", True),
+    ("MTF hors Dark Pools", True),
+])
+def test_explicit_off_venue_wording_respects_word_boundaries(ctx, venue, on_venue):
+    (record,) = parse(amf_text(transactions=[tx(venue=venue)]), ctx)
+    assert record.on_venue is on_venue

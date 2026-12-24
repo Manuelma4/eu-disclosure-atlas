@@ -180,6 +180,10 @@ Errors (gold vs predicted):
 - `fr-amf-009` `normalized.transactions[0].on_venue`: gold `False`, predicted `True`
 - `fr-amf-020` `normalized.notifier_is_legal_entity`: gold `True`, predicted `False`
 
+The venue rule recognizes explicit wording such as “Hors d’une plateforme de négociation”
+and “Off-venue”. It keeps “MTF hors Dark Pools” on venue and does not infer a
+transaction location from a bank name alone.
+
 Both remaining errors concern normalization.
 - `fr-amf-009`: the "venue" is a bank and registrar; the rules only recognise explicit off-venue wording.
 - `fr-amf-020`: a legal entity whose name carries no legal form; the name heuristic cannot tell.
