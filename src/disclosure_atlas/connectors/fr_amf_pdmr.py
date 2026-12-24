@@ -311,7 +311,7 @@ def _to_filing(filing: dict[str, str], transactions: list[_Tx]) -> ExtractedFili
 
 # "ENTITY personne morale liée à PERSON, position" / "ENTITY legal person closely associated with PERSON, ...".
 _LINKED = re.compile(
-    r"\s+(?P<kind>personne\s+(?P<fr>morale|physique)\s+|(?P<en>legal|natural)\s+person\s+|personne\s+|person\s+)?"
+    r"\s+(?:(?:personne\s+(?P<fr>morale|physique)|(?P<en>legal|natural)\s+person|personne|person),?\s+)?"
     r"(?:(?:étroitement|etroitement)\s+)?(?:li[ée]e?s?\s+(?:à|a|au)|closely\s+associated\s+with)\s+",
     re.I,
 )

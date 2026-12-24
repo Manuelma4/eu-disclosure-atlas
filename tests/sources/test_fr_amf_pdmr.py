@@ -1111,3 +1111,23 @@ def test_comparison_distinguishes_changed_filings_from_changed_labels(evaluation
 def test_explicit_off_venue_wording_respects_word_boundaries(ctx, venue, on_venue):
     (record,) = parse(amf_text(transactions=[tx(venue=venue)]), ctx)
     assert record.on_venue is on_venue
+
+
+@pytest.mark.parametrize("wording, legal", [
+    ("personne morale, étroitement liée à", True),
+    ("personne physique, liée à", False),
+    ("legal person, closely associated with", True),
+    ("natural person, closely associated with", False),
+])
+def test_comma_after_notifier_type_keeps_the_manager_identity(ctx, wording, legal):
+    name = "EXEMPLE PARTICIPATIONS" if legal else "Dominique Exemple"
+    text = amf_text(declarant=f"{name} {wording} Camille Exemple, Administrateur")
+    extracted = parse_template(text)
+    assert extracted.declarant_name == name
+    assert extracted.declarant_is_legal_entity is legal
+    assert extracted.linked_pdmr_name == "Camille Exemple"
+    (record,) = parse(text, ctx)
+    (manager,) = parse(amf_text(declarant="Camille Exemple, Administrateur"), ctx)
+    assert record.pdmr_id == manager.pdmr_id and record.closely_associated
+    assert record.notifier_name == (name if legal else None)
+    assert "dominique" not in record.model_dump_json().casefold()
