@@ -173,8 +173,11 @@ def label_coverage(cases: Iterable[GoldCase]) -> str:
     for case in cases:
         _check_filing_id(case.id, paths)
         fields = flatten(case.labels)
-        fields.update({f"normalized.{key}": value for key, value in case.normalized.items()})
+        normalized = _checked_normalized(case.normalized, f"gold filing {case.id}")
+        fields.update({f"normalized.{key}": value for key, value in normalized.items()})
         paths[case.id] = sorted(key for key, value in fields.items() if value is not None)
+    if not paths:
+        raise ValueError("No labelled filings to evaluate")
     encoded = json.dumps(paths, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
 

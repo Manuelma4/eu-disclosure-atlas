@@ -584,6 +584,21 @@ def test_label_coverage_cannot_hide_a_filing_by_overwriting_its_paths():
         label_coverage([GoldCase("  ", "fixture", labels, {})])
 
 
+def test_label_coverage_only_fingerprints_scorable_cases():
+    from disclosure_atlas.extraction.evaluation import GoldCase
+
+    labels = parse_template(amf_text())
+    valid = GoldCase("first", "fixture", labels, {"volume": 5})
+    corrected = GoldCase("first", "fixture", labels, {"volume": 7})
+    assert label_coverage([valid]) == label_coverage([corrected])
+    # A list would otherwise receive the same coverage digest as a scalar.
+    for invalid in ({"volume": [5]}, {"volume": float("inf")}, {" ": 1}, None):
+        with pytest.raises(ValueError, match="finite scalar normalized"):
+            label_coverage(iter([GoldCase("first", "fixture", labels, invalid)]))
+    with pytest.raises(ValueError, match="No labelled filings"):
+        label_coverage(iter(()))
+
+
 def test_evaluation_requires_gold_documents(tmp_path):
     with pytest.raises(ValueError, match="No labelled filings"):
         load_gold(tmp_path)
