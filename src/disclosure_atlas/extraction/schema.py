@@ -12,9 +12,19 @@ from __future__ import annotations
 
 import copy
 from datetime import date
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+
+def _check_amount(value: Any) -> Any:
+    # Preserve genuine zeroes and ones without coercing JSON flags into trades.
+    if isinstance(value, bool):
+        raise ValueError("A price or volume cannot be a boolean")
+    return value
+
+
+_Amount = Annotated[float, BeforeValidator(_check_amount)]
 
 
 class _Strict(BaseModel):
@@ -24,8 +34,8 @@ class _Strict(BaseModel):
 class PriceVolume(_Strict):
     """One price and volume line of template field 4c."""
 
-    price: float | None = Field(description="Unit price as printed, without currency")
-    volume: float | None = Field(description="Number of units")
+    price: _Amount | None = Field(description="Unit price as printed, without currency")
+    volume: _Amount | None = Field(description="Number of units")
 
 
 class TransactionConfidence(_Strict):
@@ -60,8 +70,8 @@ class ExtractedTransaction(_Strict):
     isin: str | None = Field(description="4a, identification code (usually an ISIN)")
     currency: str | None = Field(description="ISO 4217 code of the prices, e.g. EUR, GBP, USD")
     lines: list[PriceVolume] = Field(description="4c, every price and volume line, in order")
-    aggregated_price: float | None = Field(description="4d, aggregated (weighted average) price")
-    aggregated_volume: float | None = Field(description="4d, aggregated volume")
+    aggregated_price: _Amount | None = Field(description="4d, aggregated (weighted average) price")
+    aggregated_volume: _Amount | None = Field(description="4d, aggregated volume")
     linked_to_share_option_programme: bool | None = Field(
         description="Whether the transaction is linked to a share option programme or a free share allocation"
     )

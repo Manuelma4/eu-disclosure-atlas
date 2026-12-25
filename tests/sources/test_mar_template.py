@@ -90,6 +90,29 @@ def test_extraction_rejects_nonfinite_price_volume_at_both_levels(value):
             ExtractedTransaction.model_validate_json(body)
 
 
+@pytest.mark.parametrize("flag", [True, False])
+def test_transaction_amounts_cannot_be_boolean(flag):
+    import json
+
+    from pydantic import ValidationError
+
+    from disclosure_atlas.extraction.schema import ExtractedTransaction
+
+    valid = dict(transaction_date=None, venue=None, nature=None, instrument=None, isin=None,
+                 currency="EUR", lines=[dict(price=0, volume=1)], aggregated_price=None,
+                 aggregated_volume=1, linked_to_share_option_programme=flag)
+    assert ExtractedTransaction.model_validate(valid).linked_to_share_option_programme is flag
+    for field in ("price", "volume", "aggregated_price", "aggregated_volume"):
+        if field.startswith("aggregated_"):
+            invalid = {**valid, field: flag}
+        else:
+            invalid = {**valid, "lines": [{**valid["lines"][0], field: flag}]}
+        with pytest.raises(ValidationError, match="boolean"):
+            ExtractedTransaction.model_validate(invalid)
+        with pytest.raises(ValidationError, match="boolean"):
+            ExtractedTransaction.model_validate_json(json.dumps(invalid))
+
+
 def test_english_template(ctx):
     (tx,) = records(template_rows(), ctx)
     assert tx.issuer_name == "Eksempel Holding A/S" and tx.issuer_lei == EXAMPLE_LEI
