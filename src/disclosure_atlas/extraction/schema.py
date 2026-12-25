@@ -38,26 +38,29 @@ class PriceVolume(_Strict):
     volume: _Amount | None = Field(description="Number of units")
 
 
+_Confidence = Annotated[float, Field(strict=True, ge=0, le=1)]
+
+
 class TransactionConfidence(_Strict):
     """Model-reported confidence in [0, 1] for each field group of one transaction (LLM path only)."""
 
-    transaction_date: float = Field(ge=0, le=1)
-    venue: float = Field(ge=0, le=1)
-    nature: float = Field(ge=0, le=1)
-    instrument: float = Field(ge=0, le=1)
-    isin: float = Field(ge=0, le=1)
-    price_volume: float = Field(ge=0, le=1)
+    transaction_date: _Confidence
+    venue: _Confidence
+    nature: _Confidence
+    instrument: _Confidence
+    isin: _Confidence
+    price_volume: _Confidence
 
 
 class FilingConfidence(_Strict):
     """Model-reported confidence in [0, 1] for each filing-level field (LLM path only)."""
 
-    declarant: float = Field(ge=0, le=1)
-    linked_pdmr: float = Field(ge=0, le=1)
-    position: float = Field(ge=0, le=1)
-    amendment: float = Field(ge=0, le=1)
-    issuer_name: float = Field(ge=0, le=1)
-    issuer_lei: float = Field(ge=0, le=1)
+    declarant: _Confidence
+    linked_pdmr: _Confidence
+    position: _Confidence
+    amendment: _Confidence
+    issuer_name: _Confidence
+    issuer_lei: _Confidence
 
 
 class ExtractedTransaction(_Strict):

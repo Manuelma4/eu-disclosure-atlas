@@ -430,6 +430,23 @@ def test_without_an_llm_failures_are_reported_not_fatal(tmp_path):
                                "no LLM fallback configured"]
 
 
+@pytest.mark.parametrize("value", [True, False, "0.95"])
+@pytest.mark.parametrize("level", ["filing", "transaction"])
+def test_llm_retries_nonnumeric_confidence(level, value):
+    invalid, valid = llm_answer(), llm_answer()
+    if level == "filing":
+        invalid["confidence"]["issuer_name"] = value
+    else:
+        invalid["transactions"][0]["confidence"]["price_volume"] = value
+    valid["confidence"]["issuer_name"] = 1
+    valid["transactions"][0]["confidence"]["price_volume"] = 0
+    provider = FakeProvider([invalid, valid])
+    result = LLMExtractor(provider).extract("fixture")
+    assert len(provider.prompts) == 2
+    assert result.filing.confidence.issuer_name == 1
+    assert result.filing.transactions[0].confidence.price_volume == 0
+
+
 def test_llm_extractor_gives_up_after_its_attempts():
     provider = FakeProvider([ProviderError("refusal"), llm_answer(transactions=[])])
     with pytest.raises(ExtractionError, match="refusal; no transaction extracted"):
