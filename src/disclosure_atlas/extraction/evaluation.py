@@ -66,9 +66,26 @@ def _checked_normalized(fields: Any, source: str) -> dict[str, Any]:
     return fields
 
 
+def _check_unicode(value: Any) -> None:
+    # JSON escapes can introduce unpaired surrogates even in valid UTF-8 files.
+    if isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, list):
+        for item in value:
+            _check_unicode(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _check_unicode(key)
+            _check_unicode(item)
+
+
 def _read_document(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+        document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+        _check_unicode(document)
+        return document
+    except UnicodeEncodeError as exc:
+        raise ValueError("Invalid Unicode escape in JSON document") from exc
     except RecursionError as exc:
         raise ValueError("JSON nesting exceeds the decoder limit") from exc
 

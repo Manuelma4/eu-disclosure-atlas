@@ -820,7 +820,7 @@ def test_baseline_update_allows_new_filings(evaluation_cli, tmp_path):
     assert baseline["label_coverage_sha256"] == label_coverage(load_gold(tmp_path / "gold"))
 
 
-@pytest.mark.parametrize("problem", ["empty", "malformed", "labels"])
+@pytest.mark.parametrize("problem", ["empty", "malformed", "labels", "surrogate"])
 def test_invalid_gold_is_a_cli_input_error(evaluation_cli, tmp_path, capsys, problem):
     assert evaluation_cli(["--update-baseline"]) == 0
     files = [tmp_path / name for name in ("baseline.json", "results.json")]
@@ -832,7 +832,10 @@ def test_invalid_gold_is_a_cli_input_error(evaluation_cli, tmp_path, capsys, pro
         path.write_text("{")
     else:
         case = json.loads(path.read_text())
-        case["labels"]["transactions"] = "private-example"
+        if problem == "surrogate":
+            case["text"] += "private-example\ud800"
+        else:
+            case["labels"]["transactions"] = "private-example"
         path.write_text(json.dumps(case))
     with pytest.raises(SystemExit) as exc:
         evaluation_cli(["--update-baseline"])
@@ -840,6 +843,14 @@ def test_invalid_gold_is_a_cli_input_error(evaluation_cli, tmp_path, capsys, pro
     error = capsys.readouterr().err
     assert "Cannot load gold" in error and "private-example" not in error
     assert [file.read_bytes() for file in files] == before
+
+
+def test_gold_accepts_a_paired_surrogate_escape(evaluation_cli, tmp_path):
+    path = tmp_path / "gold/fr-amf-001.json"
+    case = json.loads(path.read_text())
+    case["text"] += " \U0001f4c8"
+    path.write_text(json.dumps(case, ensure_ascii=True))
+    assert load_gold(path.parent)[0].text == case["text"]
 
 
 def test_evaluation_cli_prints_each_extractors_own_metrics(evaluation_cli, tmp_path, monkeypatch, capsys):
