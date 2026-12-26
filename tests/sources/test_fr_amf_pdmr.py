@@ -1191,3 +1191,20 @@ def test_comma_after_notifier_type_keeps_the_manager_identity(ctx, wording, lega
 def test_provider_rejects_ambiguous_or_unreadable_json(answer):
     with pytest.raises(ProviderError):
         parse_json_object(answer)
+
+
+@pytest.mark.parametrize("bad_response", [
+    b'null', b'[]', b'{"message":null}', b'{"message":{"content":[]}}',
+    pytest.param(b'{"message":{"content":"{}", "content":' +
+                 json.dumps(json.dumps(llm_answer(issuer_name="Wrong issuer"))).encode() + b'}}', id="duplicate"),
+])
+def test_ollama_retries_an_invalid_chat_envelope(monkeypatch, bad_response):
+    replies = [bad_response, json.dumps({"message": {"content": json.dumps(llm_answer())}}).encode()]
+
+    def fake_post(url, **kwargs):
+        return httpx.Response(200, content=replies.pop(0), request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    result = LLMExtractor(OllamaProvider(host="http://unused")).extract("fixture")
+    assert result.filing.issuer_name == "EXEMPLE INDUSTRIES"
+    assert not replies

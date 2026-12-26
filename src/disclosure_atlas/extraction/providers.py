@@ -158,9 +158,13 @@ class OllamaProvider:
         try:
             response = httpx.post(f"{self.host}/api/chat", json=payload, timeout=self.timeout)
             response.raise_for_status()
-            content = response.json()["message"]["content"]
-        except (httpx.HTTPError, KeyError, ValueError) as exc:
-            raise ProviderError(f"ollama {self._model}: {exc}") from exc
+            envelope = response.json(object_pairs_hook=_unique_fields)
+        except (httpx.HTTPError, ValueError, RecursionError) as exc:
+            raise ProviderError(f"ollama {self._model}: invalid chat response") from exc
+        message = envelope.get("message") if isinstance(envelope, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str):
+            raise ProviderError(f"ollama {self._model}: expected message content as text")
         return parse_json_object(content)
 
 
