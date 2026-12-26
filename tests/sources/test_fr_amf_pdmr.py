@@ -1208,3 +1208,21 @@ def test_ollama_retries_an_invalid_chat_envelope(monkeypatch, bad_response):
     result = LLMExtractor(OllamaProvider(host="http://unused")).extract("fixture")
     assert result.filing.issuer_name == "EXEMPLE INDUSTRIES"
     assert not replies
+
+
+@pytest.mark.parametrize("metadata", [
+    {"done": False}, {"done": 1}, {"done": True, "done_reason": "length"}, {"error": "interrupted"},
+])
+def test_ollama_retries_an_incomplete_but_parseable_filing(monkeypatch, metadata):
+    replies = [
+        {**metadata, "message": {"content": json.dumps(llm_answer(issuer_name="Partial issuer"))}},
+        {"done": True, "done_reason": "stop", "message": {"content": json.dumps(llm_answer())}},
+    ]
+
+    def fake_post(url, **kwargs):
+        return httpx.Response(200, json=replies.pop(0), request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    result = LLMExtractor(OllamaProvider(host="http://unused")).extract("fixture")
+    assert result.filing.issuer_name == "EXEMPLE INDUSTRIES"
+    assert not replies

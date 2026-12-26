@@ -161,7 +161,11 @@ class OllamaProvider:
             envelope = response.json(object_pairs_hook=_unique_fields)
         except (httpx.HTTPError, ValueError, RecursionError) as exc:
             raise ProviderError(f"ollama {self._model}: invalid chat response") from exc
-        message = envelope.get("message") if isinstance(envelope, dict) else None
+        # A truncated generation can still contain a valid subset of the filing.
+        if (not isinstance(envelope, dict) or envelope.get("error") is not None
+                or envelope.get("done", True) is not True or envelope.get("done_reason", "stop") != "stop"):
+            raise ProviderError(f"ollama {self._model}: incomplete chat response")
+        message = envelope.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str):
             raise ProviderError(f"ollama {self._model}: expected message content as text")
