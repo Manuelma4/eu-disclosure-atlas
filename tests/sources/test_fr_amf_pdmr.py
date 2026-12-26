@@ -1226,3 +1226,21 @@ def test_ollama_retries_an_incomplete_but_parseable_filing(monkeypatch, metadata
     result = LLMExtractor(OllamaProvider(host="http://unused")).extract("fixture")
     assert result.filing.issuer_name == "EXEMPLE INDUSTRIES"
     assert not replies
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("transaction_date", 0), ("transaction_date", "0"), ("transaction_date", "2026-10-16T00:00:00Z"),
+    ("is_amendment", 1), ("declarant_is_legal_entity", "no"), ("linked_to_share_option_programme", 0),
+])
+def test_extraction_retries_coerced_dates_and_flags(field, value):
+    invalid = llm_answer(issuer_name="Invalid types")
+    target = invalid if field in invalid else invalid["transactions"][0]
+    target[field] = value
+    valid = llm_answer(declarant_is_legal_entity=None)
+    valid["transactions"][0]["linked_to_share_option_programme"] = None
+    provider = FakeProvider([invalid, valid])
+    filing = LLMExtractor(provider).extract("fixture").filing
+    assert not provider.answers
+    assert filing.is_amendment is False and filing.declarant_is_legal_entity is None
+    assert filing.transactions[0].transaction_date == date(2026, 10, 16)
+    assert filing.transactions[0].linked_to_share_option_programme is None

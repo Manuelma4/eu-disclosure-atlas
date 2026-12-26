@@ -11,10 +11,11 @@ written to silver or gold (see docs/decisions/0002).
 from __future__ import annotations
 
 import copy
+import re
 from datetime import date
 from typing import Annotated, Any
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool
 
 
 def _check_amount(value: Any) -> Any:
@@ -63,10 +64,20 @@ class FilingConfidence(_Strict):
     issuer_lei: _Confidence
 
 
+def _check_date(value: Any) -> Any:
+    # The template parser supplies dates. Model output must use a calendar
+    # date, since numeric timestamps can silently introduce a different day.
+    if type(value) is date or (isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)):
+        return value
+    raise ValueError("Expected a transaction date in YYYY-MM-DD format")
+
+
 class ExtractedTransaction(_Strict):
     """One transaction block (template section 4)."""
 
-    transaction_date: date | None = Field(description="4e, date of the transaction, ISO 8601")
+    transaction_date: Annotated[date, BeforeValidator(_check_date)] | None = Field(
+        description="4e, date of the transaction, YYYY-MM-DD"
+    )
     venue: str | None = Field(description="4f, place of the transaction as printed")
     nature: str | None = Field(description="4b, nature of the transaction as printed")
     instrument: str | None = Field(description="4a, description of the financial instrument as printed")
@@ -75,7 +86,7 @@ class ExtractedTransaction(_Strict):
     lines: list[PriceVolume] = Field(description="4c, every price and volume line, in order")
     aggregated_price: _Amount | None = Field(description="4d, aggregated (weighted average) price")
     aggregated_volume: _Amount | None = Field(description="4d, aggregated volume")
-    linked_to_share_option_programme: bool | None = Field(
+    linked_to_share_option_programme: StrictBool | None = Field(
         description="Whether the transaction is linked to a share option programme or a free share allocation"
     )
     confidence: TransactionConfidence | None = None
@@ -88,7 +99,7 @@ class ExtractedFiling(_Strict):
         description="Section 1a, name of the notifying person: the person discharging managerial "
         "responsibilities, or the closely associated person (natural person or legal entity), exactly as printed"
     )
-    declarant_is_legal_entity: bool | None = Field(
+    declarant_is_legal_entity: StrictBool | None = Field(
         description="True if the notifying person is a legal entity, false if a natural person, null if unknown"
     )
     linked_pdmr_name: str | None = Field(
@@ -96,7 +107,7 @@ class ExtractedFiling(_Strict):
         "managerial responsibilities they are linked to, exactly as printed; otherwise null"
     )
     declarant_position: str | None = Field(description="Section 2a, position or status, exactly as printed")
-    is_amendment: bool = Field(description="Section 2b, true if the notification is an amendment")
+    is_amendment: StrictBool = Field(description="Section 2b, true if the notification is an amendment")
     amendment_details: str | None = Field(
         description="Section 2b, the explanation printed for an amendment, if any (not the bare word)"
     )
