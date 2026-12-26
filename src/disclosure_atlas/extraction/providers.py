@@ -14,6 +14,7 @@ and why a local model (Ollama) is a first-class option; see docs/sources/fr_amf_
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from typing import Any, Protocol, runtime_checkable
@@ -27,6 +28,36 @@ DEFAULT_OLLAMA_MODEL = "qwen3:14b"
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ProviderError("duplicate field in model answer")
+    return fields
+
+
+def _finite_number(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ProviderError("non-finite number in model answer")
+    return value
+
+
+def _check_json_tree(value: Any, depth: int = 0) -> None:
+    # The filing schema is shallow. Bound nesting even if the host raised
+    # Python's recursion limit, and reject lone surrogates from JSON escapes.
+    if depth > 64:
+        raise ProviderError("model answer exceeds the nesting limit")
+    if isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            key.encode("utf-8")
+            _check_json_tree(child, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            _check_json_tree(item, depth + 1)
+
+
 def parse_json_object(text: str) -> dict[str, Any]:
     """The JSON object in a model's answer, tolerating Markdown fences or text around it."""
     text = text.strip()
@@ -37,11 +68,18 @@ def parse_json_object(text: str) -> dict[str, Any]:
         candidates.append(text[text.index("{"): text.rindex("}") + 1])
     for candidate in candidates:
         try:
-            value = json.loads(candidate)
+            value = json.loads(
+                candidate, object_pairs_hook=_unique_fields, parse_float=_finite_number, parse_constant=_finite_number
+            )
+            _check_json_tree(value)
         except json.JSONDecodeError:
             continue
-        if isinstance(value, dict):
-            return value
+        except (ValueError, RecursionError):
+            raise ProviderError("model answer cannot be decoded safely") from None
+        # A complete array is not prose surrounding a single filing.
+        if not isinstance(value, dict):
+            raise ProviderError("expected one JSON object")
+        return value
     raise ProviderError("the answer contains no JSON object")
 
 

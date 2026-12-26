@@ -1174,3 +1174,20 @@ def test_comma_after_notifier_type_keeps_the_manager_identity(ctx, wording, lega
     assert record.pdmr_id == manager.pdmr_id and record.closely_associated
     assert record.notifier_name == (name if legal else None)
     assert "dominique" not in record.model_dump_json().casefold()
+
+
+@pytest.mark.parametrize("answer", [
+    '{"price": 7, "price": 70}',
+    'Here it is: {"lines": [{"volume": 5, "volume": 50}]}',
+    '```json\n{"is_amendment": true, "is_amendment": false}\n```',
+    '[{"price": 7}]',
+    '{"price": NaN}',
+    '{"price": 1e500}',
+    r'{"name": "\ud800"}',
+    r'{"\udc00": 0}',
+    '{"x":' + '[' * 5000 + '0' + ']' * 5000 + '}',
+    '{"volume":' + '9' * 5000 + '}',
+])
+def test_provider_rejects_ambiguous_or_unreadable_json(answer):
+    with pytest.raises(ProviderError):
+        parse_json_object(answer)
