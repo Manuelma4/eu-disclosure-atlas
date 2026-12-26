@@ -124,9 +124,14 @@ class AnthropicProvider:
             fallbacks="default",
         ) as stream:
             response = stream.get_final_message()
-        if response.stop_reason in {"refusal", "max_tokens"}:
+        # This request has no tools or custom stop sequences. A paused
+        # turn can already contain a parseable but incomplete filing.
+        if response.stop_reason != "end_turn":
             raise ProviderError(f"{self._model} stopped with {response.stop_reason}")
-        return parse_json_object(next((block.text for block in response.content if block.type == "text"), ""))
+        parts = [block.text for block in response.content if block.type == "text"]
+        if not all(isinstance(part, str) for part in parts):
+            raise ProviderError(f"{self._model} returned invalid text")
+        return parse_json_object("".join(parts))
 
 
 class OllamaProvider:

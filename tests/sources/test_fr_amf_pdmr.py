@@ -502,7 +502,8 @@ def test_ollama_provider_sends_the_schema(monkeypatch):
     assert seen["url"] == "http://localhost:11434/api/chat" and seen["payload"]["format"] == {"type": "object"}
 
 
-def test_anthropic_provider_requests_structured_output():
+@pytest.fixture
+def anthropic_reply():
     class Block:
         type, text = "text", '{"ok": true}'
 
@@ -531,12 +532,38 @@ def test_anthropic_provider_requests_structured_output():
         class beta:  # noqa: N801 - mirrors the SDK attribute
             messages = Messages()
 
-    provider = AnthropicProvider(client=Client())
+    return AnthropicProvider(client=Client()), Message, Client.beta.messages
+
+
+def test_anthropic_provider_requests_structured_output(anthropic_reply):
+    provider, _, messages = anthropic_reply
     assert provider.model == "claude-opus-5-5"
     assert provider.complete_json("system", "document", {"type": "object"}) == {"ok": True}
-    kwargs = Client.beta.messages.kwargs
+    kwargs = messages.kwargs
     assert kwargs["output_config"]["format"] == {"type": "json_schema", "schema": {"type": "object"}}
     assert kwargs["model"] == "claude-opus-5-5" and kwargs["fallbacks"] == "default"
+
+
+@pytest.mark.parametrize("reason", ["pause_turn", "tool_use", "max_tokens", "refusal", None])
+def test_anthropic_rejects_an_unfinished_turn_with_parseable_json(anthropic_reply, reason):
+    provider, message, _ = anthropic_reply
+    message.stop_reason = reason
+    with pytest.raises(ProviderError):
+        provider.complete_json("system", "document", {"type": "object"})
+
+
+def test_anthropic_reads_the_entire_text_answer(anthropic_reply):
+    from types import SimpleNamespace
+
+    provider, message, _ = anthropic_reply
+    message.content = [SimpleNamespace(type="thinking"), SimpleNamespace(type="text", text='{"ok":'),
+                       SimpleNamespace(type="text", text="true}")]
+    assert provider.complete_json("system", "document", {}) == {"ok": True}
+    for tail in ('{"ok": false}', None):
+        message.content.append(SimpleNamespace(type="text", text=tail))
+        with pytest.raises(ProviderError):
+            provider.complete_json("system", "document", {})
+        message.content.pop()
 
 
 # --- Evaluation gate --------------------------------------------------------------------------
