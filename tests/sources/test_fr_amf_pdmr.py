@@ -565,6 +565,20 @@ def test_anthropic_rejects_an_unfinished_turn_with_parseable_json(anthropic_repl
         provider.complete_json("system", "document", {"type": "object"})
 
 
+@pytest.mark.parametrize("role, block", [
+    ("user", None), ("assistant", "tool_use"), ("assistant", "server_tool_use"),
+])
+def test_anthropic_rejects_non_answer_turns_with_valid_filing_text(anthropic_reply, role, block):
+    from types import SimpleNamespace
+
+    provider, message, _ = anthropic_reply
+    message.role = role
+    if block:
+        message.content.append(SimpleNamespace(type=block))
+    with pytest.raises(ProviderError):
+        provider.complete_json("system", "document", {})
+
+
 def test_anthropic_reads_the_entire_text_answer(anthropic_reply):
     from types import SimpleNamespace
 

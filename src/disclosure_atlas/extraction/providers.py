@@ -133,6 +133,11 @@ class AnthropicProvider:
         # turn can already contain a parseable but incomplete filing.
         if response.stop_reason != "end_turn":
             raise ProviderError(f"{self._model} stopped with {response.stop_reason}")
+        # Only the assistant's final text can supply a filing. Thinking
+        # blocks carry no filing text, and this request offers no tools.
+        if (getattr(response, "role", "assistant") != "assistant"
+                or any(block.type not in ("text", "thinking", "redacted_thinking") for block in response.content)):
+            raise ProviderError(f"{self._model} returned an unexpected response block or role")
         parts = [block.text for block in response.content if block.type == "text"]
         if not all(isinstance(part, str) for part in parts):
             raise ProviderError(f"{self._model} returned invalid text")
