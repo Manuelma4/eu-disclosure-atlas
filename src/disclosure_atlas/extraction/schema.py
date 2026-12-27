@@ -22,6 +22,8 @@ def _check_amount(value: Any) -> Any:
     # Preserve genuine zeroes and ones without coercing JSON flags into trades.
     if isinstance(value, bool):
         raise ValueError("A price or volume cannot be a boolean")
+    if not isinstance(value, (int, float)):
+        raise ValueError("A price or volume must be a finite JSON number")
     return value
 
 

@@ -430,6 +430,19 @@ def test_without_an_llm_failures_are_reported_not_fatal(tmp_path):
                                "no LLM fallback configured"]
 
 
+@pytest.mark.parametrize("field", ["price", "volume", "aggregated_price", "aggregated_volume"])
+def test_llm_retries_quoted_amounts(field):
+    invalid, valid = llm_answer(), llm_answer()
+    tx = invalid["transactions"][0]
+    target = tx if field.startswith("aggregated_") else tx["lines"][0]
+    target[field] = "1e3"
+    valid["transactions"][0]["lines"][0]["volume"] = 100
+    provider = FakeProvider([invalid, valid])
+    result = LLMExtractor(provider).extract("fixture")
+    assert len(provider.prompts) == 2
+    assert result.filing.transactions[0].lines[0].volume == 100
+
+
 @pytest.mark.parametrize("value", [True, False, "0.95"])
 @pytest.mark.parametrize("level", ["filing", "transaction"])
 def test_llm_retries_nonnumeric_confidence(level, value):
