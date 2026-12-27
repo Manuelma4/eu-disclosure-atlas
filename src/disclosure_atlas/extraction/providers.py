@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 from typing import Any, Protocol, runtime_checkable
 
 import httpx
@@ -62,10 +61,11 @@ def parse_json_object(text: str) -> dict[str, Any]:
     """The JSON object in a model's answer, tolerating Markdown fences or text around it."""
     text = text.strip()
     candidates = [text]
-    if fenced := re.search(r"```(?:json)?\s*(.*?)```", text, re.S):
-        candidates.append(fenced.group(1))
-    if "{" in text and "}" in text:
-        candidates.append(text[text.index("{"): text.rindex("}") + 1])
+    # Keep every object in the same candidate, even across Markdown
+    # fences. Selecting the first block could discard a correction.
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end and not (text[:start].rstrip().endswith("[") or text[end + 1:].lstrip().startswith("]")):
+        candidates.append(text[start:end + 1])
     for candidate in candidates:
         try:
             value = json.loads(

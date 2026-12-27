@@ -1271,3 +1271,14 @@ def test_extraction_retries_coerced_dates_and_flags(field, value):
     assert filing.is_amendment is False and filing.declarant_is_legal_entity is None
     assert filing.transactions[0].transaction_date == date(2026, 10, 16)
     assert filing.transactions[0].linked_to_share_option_programme is None
+
+
+@pytest.mark.parametrize("answer", [
+    '```json\n{"price": 7}\n```\nCorrection: {"price": 70}',
+    '{"price": 7}\n```json\n{"price": 70}\n```',
+    '```json\n{"price": 7}\n```\n```json\n{"price": 70}\n```',
+    'Filing: [{"price": 7}] End.',
+])
+def test_wrapped_answer_cannot_hide_a_second_object_or_an_array(answer):
+    with pytest.raises(ProviderError):
+        parse_json_object(answer)
