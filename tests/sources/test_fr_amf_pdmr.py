@@ -1300,3 +1300,14 @@ def test_ollama_retries_non_answer_messages_with_valid_filing_text(monkeypatch, 
     result = LLMExtractor(OllamaProvider(host="http://unused")).extract("fixture")
     assert result.filing.issuer_name == "EXEMPLE INDUSTRIES"
     assert not messages
+
+
+@pytest.mark.parametrize("wrapper", [
+    'Filing: [null, {"price": 7}, false] End.',
+    'Result: [[0], {"price": 7}, [1]].',
+    '```json\n[1, {"price": 7}, 2]\n```',
+])
+def test_prose_cannot_promote_an_array_member_to_a_filing(wrapper):
+    with pytest.raises(ProviderError):
+        parse_json_object(wrapper)
+    assert parse_json_object('Source [1]: {"lines": [1, 2]} [2]') == {"lines": [1, 2]}

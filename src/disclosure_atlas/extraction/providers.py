@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from typing import Any, Protocol, runtime_checkable
 
 import httpx
@@ -64,8 +65,12 @@ def parse_json_object(text: str) -> dict[str, Any]:
     # Keep every object in the same candidate, even across Markdown
     # fences. Selecting the first block could discard a correction.
     start, end = text.find("{"), text.rfind("}")
-    if 0 <= start < end and not (text[:start].rstrip().endswith("[") or text[end + 1:].lstrip().startswith("]")):
-        candidates.append(text[start:end + 1])
+    if 0 <= start < end:
+        # Permit numeric citations in the surrounding prose. Other square
+        # brackets can enclose an array whose only object is the filing.
+        surrounding = (text[:start], text[end + 1:])
+        if all(re.fullmatch(r"(?:[^\[\]]|\[[0-9]+\])*", part) for part in surrounding):
+            candidates.append(text[start:end + 1])
     for candidate in candidates:
         try:
             value = json.loads(
