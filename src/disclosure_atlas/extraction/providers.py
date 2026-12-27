@@ -171,7 +171,12 @@ class OllamaProvider:
                 or envelope.get("done", True) is not True or envelope.get("done_reason", "stop") != "stop"):
             raise ProviderError(f"ollama {self._model}: incomplete chat response")
         message = envelope.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
+        # No tools were offered. A tool request or an echoed prompt
+        # cannot serve as the extracted filing, even if its JSON parses.
+        if (not isinstance(message, dict) or message.get("role", "assistant") != "assistant"
+                or message.get("tool_calls", []) != []):
+            raise ProviderError(f"ollama {self._model}: expected a final assistant message")
+        content = message.get("content")
         if not isinstance(content, str):
             raise ProviderError(f"ollama {self._model}: expected message content as text")
         return parse_json_object(content)

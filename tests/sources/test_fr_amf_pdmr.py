@@ -1282,3 +1282,21 @@ def test_extraction_retries_coerced_dates_and_flags(field, value):
 def test_wrapped_answer_cannot_hide_a_second_object_or_an_array(answer):
     with pytest.raises(ProviderError):
         parse_json_object(answer)
+
+
+@pytest.mark.parametrize("fields", [
+    {"role": "user"}, {"role": "tool"}, {"tool_calls": [{"function": {"name": "lookup"}}]}, {"tool_calls": {}},
+])
+def test_ollama_retries_non_answer_messages_with_valid_filing_text(monkeypatch, fields):
+    messages = [
+        {**fields, "content": json.dumps(llm_answer(issuer_name="Wrong sender"))},
+        {"role": "assistant", "tool_calls": [], "content": json.dumps(llm_answer())},
+    ]
+
+    def fake_post(url, **kwargs):
+        return httpx.Response(200, json={"message": messages.pop(0)}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    result = LLMExtractor(OllamaProvider(host="http://unused")).extract("fixture")
+    assert result.filing.issuer_name == "EXEMPLE INDUSTRIES"
+    assert not messages
