@@ -1338,3 +1338,20 @@ def test_prose_cannot_promote_an_array_member_to_a_filing(wrapper):
     with pytest.raises(ProviderError):
         parse_json_object(wrapper)
     assert parse_json_object('Source [1]: {"lines": [1, 2]} [2]') == {"lines": [1, 2]}
+
+
+@pytest.mark.parametrize("missing", ["stop_reason", "content", "block", "text"])
+def test_anthropic_reports_malformed_envelopes_as_provider_errors(anthropic_reply, missing):
+    from types import SimpleNamespace
+
+    provider, message, _ = anthropic_reply
+    if missing == "stop_reason":
+        del message.stop_reason
+    elif missing == "content":
+        message.content = None
+    elif missing == "block":
+        message.content.append(None)
+    else:
+        message.content.append(SimpleNamespace(type="text"))
+    with pytest.raises(ProviderError):
+        provider.complete_json("system", "document", {})

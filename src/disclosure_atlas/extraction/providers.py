@@ -131,16 +131,25 @@ class AnthropicProvider:
             response = stream.get_final_message()
         # This request has no tools or custom stop sequences. A paused
         # turn can already contain a parseable but incomplete filing.
-        if response.stop_reason != "end_turn":
-            raise ProviderError(f"{self._model} stopped with {response.stop_reason}")
+        reason = getattr(response, "stop_reason", None)
+        if reason != "end_turn":
+            raise ProviderError(f"{self._model} stopped with {reason}")
         # Only the assistant's final text can supply a filing. Thinking
         # blocks carry no filing text, and this request offers no tools.
-        if (getattr(response, "role", "assistant") != "assistant"
-                or any(block.type not in ("text", "thinking", "redacted_thinking") for block in response.content)):
+        content = getattr(response, "content", None)
+        if getattr(response, "role", "assistant") != "assistant" or not isinstance(content, list):
             raise ProviderError(f"{self._model} returned an unexpected response block or role")
-        parts = [block.text for block in response.content if block.type == "text"]
-        if not all(isinstance(part, str) for part in parts):
-            raise ProviderError(f"{self._model} returned invalid text")
+        parts = []
+        for block in content:
+            kind = getattr(block, "type", None)
+            if kind in ("thinking", "redacted_thinking"):
+                continue
+            if kind != "text":
+                raise ProviderError(f"{self._model} returned an unexpected response block")
+            text = getattr(block, "text", None)
+            if not isinstance(text, str):
+                raise ProviderError(f"{self._model} returned invalid text")
+            parts.append(text)
         return parse_json_object("".join(parts))
 
 
