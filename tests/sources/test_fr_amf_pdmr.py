@@ -1355,3 +1355,19 @@ def test_anthropic_reports_malformed_envelopes_as_provider_errors(anthropic_repl
         message.content.append(SimpleNamespace(type="text"))
     with pytest.raises(ProviderError):
         provider.complete_json("system", "document", {})
+
+
+@pytest.mark.parametrize("reported", ["other", "local:large", "local:latest:latest", None, 1])
+def test_ollama_retries_filings_from_an_unexpected_model(monkeypatch, reported):
+    replies = [
+        {"model": reported, "message": {"content": json.dumps(llm_answer(issuer_name="Wrong model"))}},
+        {"model": "local:latest", "message": {"content": json.dumps(llm_answer())}},
+    ]
+
+    def fake_post(url, **kwargs):
+        return httpx.Response(200, json=replies.pop(0), request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    result = LLMExtractor(OllamaProvider(model="local", host="http://unused")).extract("fixture")
+    assert result.filing.issuer_name == "EXEMPLE INDUSTRIES"
+    assert not replies

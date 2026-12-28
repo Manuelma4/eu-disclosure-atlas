@@ -153,6 +153,11 @@ class AnthropicProvider:
         return parse_json_object("".join(parts))
 
 
+def _ollama_tag(name: str) -> str:
+    # A registry port is part of the host, not a model tag.
+    return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+
+
 class OllamaProvider:
     """A local model served by Ollama, constrained by the JSON schema through ``format``."""
 
@@ -189,6 +194,9 @@ class OllamaProvider:
         if (not isinstance(envelope, dict) or envelope.get("error") is not None
                 or envelope.get("done", True) is not True or envelope.get("done_reason", "stop") != "stop"):
             raise ProviderError(f"ollama {self._model}: incomplete chat response")
+        reported = envelope.get("model", self._model)
+        if not isinstance(reported, str) or _ollama_tag(reported) != _ollama_tag(self._model):
+            raise ProviderError(f"ollama {self._model}: unexpected response model")
         message = envelope.get("message")
         # No tools were offered. A tool request or an echoed prompt
         # cannot serve as the extracted filing, even if its JSON parses.
