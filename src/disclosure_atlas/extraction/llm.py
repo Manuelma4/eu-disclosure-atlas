@@ -76,7 +76,8 @@ class LLMExtractor:
                     parser = self.parser_id
                 filing = ExtractedFiling.model_validate(answer)
             except (ProviderError, ValidationError) as exc:
-                errors.append(str(exc).splitlines()[0])
+                detail = str(exc).strip()
+                errors.append(detail.splitlines()[0] if detail else type(exc).__name__)
                 continue
             if not filing.transactions:
                 errors.append("no transaction extracted")

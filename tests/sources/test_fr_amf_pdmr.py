@@ -1392,3 +1392,18 @@ def test_anthropic_rejects_malformed_provenance(anthropic_reply, model):
     message.model = model
     with pytest.raises(ProviderError):
         provider.complete_json("system", "document", {})
+
+
+def test_empty_provider_error_still_allows_the_next_attempt():
+    provider = FakeProvider([ProviderError(), llm_answer()])
+    assert LLMExtractor(provider).extract("fixture").filing.issuer_name == "EXEMPLE INDUSTRIES"
+    assert len(provider.prompts) == 2
+
+
+def test_unknown_stop_reason_cannot_echo_document_text_in_failure_logs(anthropic_reply):
+    provider, message, _ = anthropic_reply
+    message.stop_reason = "unexpected fixture text"
+    with pytest.raises(ExtractionError) as failure:
+        LLMExtractor(provider).extract("fixture")
+    assert "unexpected fixture text" not in str(failure.value)
+    assert "unknown stop reason" in str(failure.value)

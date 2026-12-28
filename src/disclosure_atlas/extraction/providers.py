@@ -146,6 +146,10 @@ class AnthropicProvider:
         # turn can already contain a parseable but incomplete filing.
         reason = getattr(response, "stop_reason", None)
         if reason != "end_turn":
+            # The connector logs the failure. Keep arbitrary response text out of it.
+            if reason not in ("max_tokens", "stop_sequence", "tool_use", "pause_turn", "refusal",
+                              "model_context_window_exceeded"):
+                raise ProviderError(f"{self._model} returned an unknown stop reason")
             raise ProviderError(f"{self._model} stopped with {reason}")
         # Only the assistant's final text can supply a filing. Thinking
         # blocks carry no filing text, and this request offers no tools.
