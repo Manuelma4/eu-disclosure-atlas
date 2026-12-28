@@ -576,8 +576,11 @@ class FranceAMFPDMR(Connector):
             yield from self.records(filing, doc, ctx, parser=self.parser_id)
         elif kind == "llm_extraction":
             body = json.loads(doc.content)
+            parser = body.get("parser") if isinstance(body, dict) else None
+            if not isinstance(parser, str) or not parser.strip() or doc.meta.get("parser", parser) != parser:
+                raise ValueError("Missing or conflicting AMF extraction parser")
             filing = ExtractedFiling.model_validate(body["filing"])
-            yield from self.records(filing, doc, ctx, parser=body["parser"])
+            yield from self.records(filing, doc, ctx, parser=parser)
 
     def records(self, filing: ExtractedFiling, doc: RawDocument, ctx: ParseContext,
                 parser: str) -> Iterator[InsiderTransaction]:

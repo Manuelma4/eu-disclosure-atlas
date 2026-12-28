@@ -1407,3 +1407,37 @@ def test_unknown_stop_reason_cannot_echo_document_text_in_failure_logs(anthropic
         LLMExtractor(provider).extract("fixture")
     assert "unexpected fixture text" not in str(failure.value)
     assert "unknown stop reason" in str(failure.value)
+
+
+def test_bronze_replay_keeps_each_reported_parser_and_rejects_conflicting_labels(tmp_path, ctx, anthropic_reply):
+    from dataclasses import replace
+
+    provider, message, _ = anthropic_reply
+    connector = FranceAMFPDMR(http=object(), extractor=LLMExtractor(provider))
+    lake = Lake(tmp_path)
+    message.content[0].text = json.dumps(llm_answer())
+    message.model = "claude-fixture-fallback"
+    for number in ("2026DD0000001", "2026DD0000002"):
+        pdf = doc_of(amf_text(numero=number), numero=number)
+        extraction = connector._llm_fallback(pdf, "fixture")
+        assert extraction is not None
+        lake.write_bronze(extraction)
+        if number == "2026DD0000001":
+            del message.model
+
+    replay = FranceAMFPDMR(http=object(), extractor=None)
+    entries = list(lake.bronze_manifest(connector.name))
+    docs = [lake.read_bronze(entry) for entry in reversed(entries)]
+    assert [r.parser for doc in docs for r in replay.parse(doc, ctx)] == [
+        "llm:unreported@fr-amf-1", "llm:claude-fixture-fallback@fr-amf-1",
+    ]
+    mislabeled = replace(docs[0], meta={**docs[0].meta, "parser": docs[1].meta["parser"]})
+    with pytest.raises(ValueError, match="parser"):
+        list(replay.parse(mislabeled, ctx))
+    # Older manifest entries may omit the redundant label.
+    legacy = replace(docs[0], meta={k: v for k, v in docs[0].meta.items() if k != "parser"})
+    assert [r.parser for r in replay.parse(legacy, ctx)] == ["llm:unreported@fr-amf-1"]
+    for invalid in (" ", None, 1):
+        content = json.dumps({**json.loads(legacy.content), "parser": invalid}).encode()
+        with pytest.raises(ValueError, match="parser"):
+            list(replay.parse(replace(legacy, content=content), ctx))
