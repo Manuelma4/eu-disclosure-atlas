@@ -101,6 +101,14 @@ class LLMProvider(Protocol):
         """Return a JSON object conforming to ``schema`` (validation is the caller's job)."""
 
 
+@runtime_checkable
+class ReportsModel(Protocol):
+    def complete_json_with_model(
+        self, system: str, document: str, schema: dict[str, Any]
+    ) -> tuple[dict[str, Any], str]:
+        """Return the answer and its model identifier from the same response."""
+
+
 class AnthropicProvider:
     """Claude API with JSON-schema structured outputs (``output_config.format``)."""
 
@@ -118,6 +126,11 @@ class AnthropicProvider:
         return self._model
 
     def complete_json(self, system: str, document: str, schema: dict[str, Any]) -> dict[str, Any]:
+        return self.complete_json_with_model(system, document, schema)[0]
+
+    def complete_json_with_model(
+        self, system: str, document: str, schema: dict[str, Any]
+    ) -> tuple[dict[str, Any], str]:
         # Server-side fallback: if a safety classifier declines, the API retries on a fallback model.
         with self._client.beta.messages.stream(
             model=self._model,
@@ -150,7 +163,12 @@ class AnthropicProvider:
             if not isinstance(text, str):
                 raise ProviderError(f"{self._model} returned invalid text")
             parts.append(text)
-        return parse_json_object("".join(parts))
+        reported = getattr(response, "model", None)
+        if reported is None:
+            reported = "unreported"
+        elif not isinstance(reported, str) or not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", reported):
+            raise ProviderError("Invalid response model identifier")
+        return parse_json_object("".join(parts)), reported
 
 
 def _ollama_tag(name: str) -> str:

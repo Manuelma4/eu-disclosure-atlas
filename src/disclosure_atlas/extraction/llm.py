@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
-from .providers import LLMProvider, ProviderError
+from .providers import LLMProvider, ProviderError, ReportsModel
 from .schema import ExtractedFiling, strict_json_schema
 
 PROMPT_VERSION = "fr-amf-1"
@@ -68,7 +68,12 @@ class LLMExtractor:
         errors: list[str] = []
         for _ in range(self.attempts):
             try:
-                answer = self.provider.complete_json(SYSTEM_PROMPT, text, self.schema)
+                if isinstance(self.provider, ReportsModel):
+                    answer, model = self.provider.complete_json_with_model(SYSTEM_PROMPT, text, self.schema)
+                    parser = f"llm:{model}@{PROMPT_VERSION}"
+                else:
+                    answer = self.provider.complete_json(SYSTEM_PROMPT, text, self.schema)
+                    parser = self.parser_id
                 filing = ExtractedFiling.model_validate(answer)
             except (ProviderError, ValidationError) as exc:
                 errors.append(str(exc).splitlines()[0])
@@ -76,5 +81,5 @@ class LLMExtractor:
             if not filing.transactions:
                 errors.append("no transaction extracted")
                 continue
-            return LLMExtraction(filing=filing, parser=self.parser_id)
+            return LLMExtraction(filing=filing, parser=parser)
         raise ExtractionError(f"{self.parser_id} failed: {'; '.join(errors)}")

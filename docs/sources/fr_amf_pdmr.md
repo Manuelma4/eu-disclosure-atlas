@@ -35,6 +35,10 @@ Accountable Act), the AMF publishes every French notification in French and in E
    22 July and 20 October 2026, the rules read 1,003 (100%), so the fallback is a safety net, not a
    dependency.
 
+Anthropic may route a request to a fallback model. Each new extraction records the model ID
+reported by the successful message, or `unreported` if absent. The configured model remains
+the identifier for failed attempts. Replaying a stored extraction keeps its original parser ID.
+
 ## Template fields
 | Template (FR / EN) | Field |
 |---|---|

@@ -1371,3 +1371,24 @@ def test_ollama_retries_filings_from_an_unexpected_model(monkeypatch, reported):
     result = LLMExtractor(OllamaProvider(model="local", host="http://unused")).extract("fixture")
     assert result.filing.issuer_name == "EXEMPLE INDUSTRIES"
     assert not replies
+
+
+def test_anthropic_fallback_provenance_belongs_to_the_successful_message(anthropic_reply):
+    provider, message, _ = anthropic_reply
+    extractor = LLMExtractor(provider)
+    message.content[0].text = json.dumps(llm_answer())
+    message.model = "claude-fixture-fallback"
+    result = extractor.extract("fixture")
+    assert result.parser == "llm:claude-fixture-fallback@fr-amf-1"
+    assert extractor.parser_id == "llm:claude-opus-5-5@fr-amf-1"
+    del message.model
+    assert extractor.extract("fixture").parser == "llm:unreported@fr-amf-1"
+    assert result.parser == "llm:claude-fixture-fallback@fr-amf-1"
+
+
+@pytest.mark.parametrize("model", ["", "model@other", "two\nlines", 12])
+def test_anthropic_rejects_malformed_provenance(anthropic_reply, model):
+    provider, message, _ = anthropic_reply
+    message.model = model
+    with pytest.raises(ProviderError):
+        provider.complete_json("system", "document", {})
