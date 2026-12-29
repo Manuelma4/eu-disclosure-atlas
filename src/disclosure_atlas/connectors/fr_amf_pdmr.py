@@ -424,6 +424,13 @@ def _published_at(meta: dict[str, Any]) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
+def _extraction_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate field in AMF bronze extraction")
+    return fields
+
+
 @register
 class FranceAMFPDMR(Connector):
     name = "fr_amf_pdmr"
@@ -575,7 +582,7 @@ class FranceAMFPDMR(Connector):
                 return  # read by the LLM fallback, if any, from its own bronze document
             yield from self.records(filing, doc, ctx, parser=self.parser_id)
         elif kind == "llm_extraction":
-            body = json.loads(doc.content)
+            body = json.loads(doc.content, object_pairs_hook=_extraction_fields)
             parser = body.get("parser") if isinstance(body, dict) else None
             if not isinstance(parser, str) or not parser.strip() or doc.meta.get("parser", parser) != parser:
                 raise ValueError("Missing or conflicting AMF extraction parser")

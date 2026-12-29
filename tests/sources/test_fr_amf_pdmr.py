@@ -1441,3 +1441,18 @@ def test_bronze_replay_keeps_each_reported_parser_and_rejects_conflicting_labels
         content = json.dumps({**json.loads(legacy.content), "parser": invalid}).encode()
         with pytest.raises(ValueError, match="parser"):
             list(replay.parse(replace(legacy, content=content), ctx))
+
+
+@pytest.mark.parametrize("duplicate", ["parser", "issuer_name"])
+def test_bronze_replay_rejects_duplicate_extraction_fields(ctx, duplicate):
+    from dataclasses import replace
+
+    connector = FranceAMFPDMR(http=object(), extractor=LLMExtractor(FakeProvider([llm_answer()])))
+    doc = connector._llm_fallback(doc_of(amf_text()), "fixture")
+    assert doc is not None
+    # The final occurrence still matches the manifest and passes schema validation.
+    field = json.dumps(duplicate).encode()
+    ambiguous = doc.content.replace(field + b":", field + b': "other", ' + field + b":", 1)
+    assert ambiguous != doc.content
+    with pytest.raises(ValueError, match="Duplicate"):
+        list(connector.parse(replace(doc, content=ambiguous), ctx))
