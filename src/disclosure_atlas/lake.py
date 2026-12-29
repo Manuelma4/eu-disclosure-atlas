@@ -57,6 +57,15 @@ _LATEST = """
 """
 
 
+def _manifest_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("Duplicate field in bronze manifest")
+        fields[key] = value
+    return fields
+
+
 def _quote(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
@@ -294,7 +303,10 @@ class Lake:
             with path.open(encoding="utf-8") as manifest:
                 for line in manifest:
                     if line.strip():
-                        yield json.loads(line)
+                        entry = json.loads(line, object_pairs_hook=_manifest_fields)
+                        if not isinstance(entry, dict) or entry.get("source") != source:
+                            raise ValueError("Invalid source in bronze manifest")
+                        yield entry
 
     def read_bronze(self, entry: dict[str, Any]) -> RawDocument:
         """Rebuild the raw document described by a manifest entry, so silver can be re-parsed without refetching."""

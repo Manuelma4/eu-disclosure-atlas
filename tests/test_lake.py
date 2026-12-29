@@ -182,3 +182,25 @@ def test_bronze_read_checks_manifest_before_replaying_bytes(tmp_path, damage):
         entry["bytes"] += 1
     with pytest.raises(ValueError, match="bronze manifest"):
         lake.read_bronze(entry)
+
+
+@pytest.mark.parametrize("damage", ["duplicate_size", "duplicate_parser", "wrong_source", "non_object"])
+def test_bronze_manifest_rejects_ambiguous_replay_entries(tmp_path, damage):
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()])
+    lake.write_bronze(doc)
+    path = lake.bronze / doc.source / "_manifest.jsonl"
+    original = path.read_text(encoding="utf-8")
+    if damage == "duplicate_size":
+        entry = '{"bytes": 0, ' + original[1:]
+    elif damage == "duplicate_parser":
+        entry = '{"meta": {"parser":"first","parser":"last"}, ' + original[1:]
+    elif damage == "wrong_source":
+        entry = original.replace(f'"source": "{doc.source}"', '"source": "other"')
+    else:
+        entry = "[]"
+    path.write_text(original + "\n" + entry, encoding="utf-8")
+    entries = lake.bronze_manifest(doc.source)
+    assert lake.read_bronze(next(entries)) == doc
+    with pytest.raises(ValueError, match="bronze manifest"):
+        next(entries)
