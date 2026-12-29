@@ -1474,3 +1474,15 @@ def test_bronze_replay_reports_invalid_filings_without_echoing_input(ctx, damage
     with pytest.raises(ValueError, match="Invalid AMF extraction filing") as error:
         list(connector.parse(replace(doc, content=json.dumps(body).encode()), ctx))
     assert "private-fixture-marker" not in "".join(format_exception(error.value))
+
+
+@pytest.mark.parametrize("error", [ProviderError, RuntimeError])
+def test_llm_fallback_logs_failure_without_provider_text(caplog, error):
+    provider = FakeProvider([error("private-fixture-marker")])
+    connector = FranceAMFPDMR(http=object(), extractor=LLMExtractor(provider, attempts=1))
+    doc = doc_of(amf_text())
+    assert connector._llm_fallback(doc, "fixture") is None
+    assert len(provider.prompts) == 1
+    assert "LLM fallback failed" in caplog.text
+    assert doc.meta["numero"] in caplog.text
+    assert "private-fixture-marker" not in caplog.text

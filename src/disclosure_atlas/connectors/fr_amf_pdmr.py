@@ -557,7 +557,8 @@ class FranceAMFPDMR(Connector):
         try:
             extraction = self.extractor.extract(pdf_text(pdf.content))
         except Exception as exc:  # the fallback must never break ingestion (ExtractionError, network...)
-            log.warning("%s: LLM fallback failed for %s: %s", self.name, pdf.meta.get("numero"), exc)
+            # Provider and PDF errors may quote private filing text.
+            log.warning("%s: LLM fallback failed for %s: %s", self.name, pdf.meta.get("numero"), type(exc).__name__)
             return None
         body = {"parser": extraction.parser, "pdf_sha256": pdf.sha256, "deterministic_failure": failure,
                 "filing": extraction.filing.model_dump(mode="json")}
