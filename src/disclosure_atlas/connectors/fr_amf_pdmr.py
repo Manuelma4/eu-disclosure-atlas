@@ -26,6 +26,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
+from pydantic import ValidationError
 
 from ..extraction import ExtractedFiling, ExtractedTransaction, LLMExtractor, PriceVolume
 from ..extraction import provider_from_env as llm_provider_from_env
@@ -586,7 +587,11 @@ class FranceAMFPDMR(Connector):
             parser = body.get("parser") if isinstance(body, dict) else None
             if not isinstance(parser, str) or not parser.strip() or doc.meta.get("parser", parser) != parser:
                 raise ValueError("Missing or conflicting AMF extraction parser")
-            filing = ExtractedFiling.model_validate(body["filing"])
+            try:
+                filing = ExtractedFiling.model_validate(body.get("filing"))
+            except ValidationError:
+                # Validation details can contain raw declarant data from bronze.
+                raise ValueError("Invalid AMF extraction filing") from None
             yield from self.records(filing, doc, ctx, parser=parser)
 
     def records(self, filing: ExtractedFiling, doc: RawDocument, ctx: ParseContext,

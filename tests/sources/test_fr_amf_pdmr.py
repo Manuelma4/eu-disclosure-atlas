@@ -1456,3 +1456,21 @@ def test_bronze_replay_rejects_duplicate_extraction_fields(ctx, duplicate):
     assert ambiguous != doc.content
     with pytest.raises(ValueError, match="Duplicate"):
         list(connector.parse(replace(doc, content=ambiguous), ctx))
+
+
+@pytest.mark.parametrize("damage", ["missing", "invalid"])
+def test_bronze_replay_reports_invalid_filings_without_echoing_input(ctx, damage):
+    from dataclasses import replace
+    from traceback import format_exception
+
+    connector = FranceAMFPDMR(http=object(), extractor=LLMExtractor(FakeProvider([llm_answer()])))
+    doc = connector._llm_fallback(doc_of(amf_text()), "fixture")
+    assert doc is not None
+    body = json.loads(doc.content)
+    if damage == "missing":
+        del body["filing"]
+    else:
+        body["filing"]["declarant_name"] = {"raw": "private-fixture-marker"}
+    with pytest.raises(ValueError, match="Invalid AMF extraction filing") as error:
+        list(connector.parse(replace(doc, content=json.dumps(body).encode()), ctx))
+    assert "private-fixture-marker" not in "".join(format_exception(error.value))
