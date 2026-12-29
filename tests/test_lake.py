@@ -163,3 +163,22 @@ def test_connect_only_hands_off_successfully_configured_cursors(tmp_path, monkey
         cursor.close.assert_not_called()
     cursor.execute.assert_called_once_with("SET search_path = 'memory.pinned_test_view'")
     engine.views.assert_called_once_with(2, lake.fx_path)
+
+
+@pytest.mark.parametrize("damage", ["truncated", "same_size", "wrong_size", "boolean_size"])
+def test_bronze_read_checks_manifest_before_replaying_bytes(tmp_path, damage):
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()])
+    path = lake.write_bronze(doc)
+    entry, = lake.bronze_manifest(doc.source)
+    assert lake.read_bronze(entry) == doc
+    if damage == "truncated":
+        path.write_bytes(doc.content[:-1])
+    elif damage == "same_size":
+        path.write_bytes(bytes([doc.content[0] ^ 1]) + doc.content[1:])
+    elif damage == "boolean_size":
+        entry["bytes"] = True
+    else:
+        entry["bytes"] += 1
+    with pytest.raises(ValueError, match="bronze manifest"):
+        lake.read_bronze(entry)

@@ -299,7 +299,7 @@ class Lake:
     def read_bronze(self, entry: dict[str, Any]) -> RawDocument:
         """Rebuild the raw document described by a manifest entry, so silver can be re-parsed without refetching."""
         path = self.root / entry["path"]
-        return RawDocument(
+        doc = RawDocument(
             source=entry["source"],
             url=entry["url"],
             params=entry.get("params") or {},
@@ -309,6 +309,10 @@ class Lake:
             suffix=path.suffix,
             meta=entry.get("meta") or {},
         )
+        size = entry.get("bytes")
+        if type(size) is not int or len(doc.content) != size or doc.sha256 != entry.get("sha256"):
+            raise ValueError("Stored document does not match the bronze manifest")
+        return doc
 
     # Silver ---------------------------------------------------------------------------------------------------
 
