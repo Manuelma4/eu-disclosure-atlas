@@ -223,3 +223,20 @@ def test_bronze_manifest_requires_objects_before_partition_selection(tmp_path, f
     assert lake.read_bronze(next(entries)) == doc
     with pytest.raises(ValueError, match="bronze manifest"):
         next(entries)
+
+
+def test_bronze_replay_keeps_identical_bytes_bound_to_the_source(tmp_path):
+    from dataclasses import replace
+
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()])
+    original = lake.write_bronze(doc)
+    other = lake.write_bronze(replace(doc, source="other"))
+    entry, = lake.bronze_manifest(doc.source)
+    assert lake.read_bronze(entry) == doc
+    # Identical sizes and digests do not establish which source supplied the file.
+    alias = original.parent / "alias.csv"
+    alias.symlink_to(other)
+    for path in (str(other.relative_to(lake.root)), str(original), str(alias.relative_to(lake.root)), None):
+        with pytest.raises(ValueError, match="bronze path"):
+            lake.read_bronze({**entry, "path": path})

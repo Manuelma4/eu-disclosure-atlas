@@ -314,7 +314,17 @@ class Lake:
 
     def read_bronze(self, entry: dict[str, Any]) -> RawDocument:
         """Rebuild the raw document described by a manifest entry, so silver can be re-parsed without refetching."""
-        path = self.root / entry["path"]
+        # Identical responses can have the same digest across sources. Keep
+        # replay tied to the source directory recorded by write_bronze.
+        name = entry.get("path")
+        if not isinstance(name, str):
+            raise ValueError("Invalid bronze path for source")
+        relative = Path(name)
+        if relative.parts[:2] != ("bronze", entry["source"]) or ".." in relative.parts:
+            raise ValueError("Invalid bronze path for source")
+        path = (self.root / relative).resolve()
+        if not path.is_relative_to((self.bronze / entry["source"]).resolve()):
+            raise ValueError("Invalid bronze path for source")
         doc = RawDocument(
             source=entry["source"],
             url=entry["url"],
@@ -322,7 +332,7 @@ class Lake:
             content=path.read_bytes(),
             content_type=entry.get("content_type"),
             fetched_at=datetime.fromisoformat(entry["fetched_at"]),
-            suffix=path.suffix,
+            suffix=relative.suffix,
             meta=entry.get("meta") or {},
         )
         size = entry.get("bytes")
