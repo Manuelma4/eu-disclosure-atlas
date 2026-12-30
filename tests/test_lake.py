@@ -259,3 +259,43 @@ def test_bronze_replay_rejects_an_aliased_source_directory(tmp_path):
         lake.read_bronze(entry)
     peer_entry, = lake.bronze_manifest(peer.source)
     assert lake.read_bronze(peer_entry) == peer
+
+
+def test_bronze_replay_binds_the_capture_instant_even_for_identical_payloads(tmp_path):
+    lake = Lake(tmp_path)
+    first, later = (fi_doc([fi_row()], fetched_at=instant) for instant in (T1, T2))
+    original = lake.write_bronze(first)
+    second = lake.write_bronze(later)
+    entry, other = lake.bronze_manifest(first.source)
+    assert lake.read_bronze(other) == later
+    assert lake.read_bronze({**entry, "fetched_at": "2026-10-03T06:00:00Z"}) == first
+    with pytest.raises(ValueError, match="capture"):
+        lake.read_bronze({**entry, "path": other["path"]})
+    original.rename(tmp_path / "original")
+    original.symlink_to(second)
+    with pytest.raises(ValueError, match="capture"):
+        lake.read_bronze(entry)
+
+
+@pytest.mark.parametrize("timestamp", [None, "2026-10-03", "2026-02-31T06:00:00Z", "2026-10-03T06:00:00",
+                                       "2026-10-03T06:00:00.0000001Z", "2026-10-03T06:00:00+01:00"])
+def test_bronze_replay_rejects_ambiguous_or_shifted_capture_times(tmp_path, timestamp):
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    lake.write_bronze(doc)
+    entry, = lake.bronze_manifest(doc.source)
+    with pytest.raises(ValueError, match="capture"):
+        lake.read_bronze({**entry, "fetched_at": timestamp})
+
+
+def test_bronze_writer_uses_utc_for_the_partition_and_timestamp(tmp_path):
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=datetime.fromisoformat("2026-11-01T00:01:02.123456+01:00"))
+    path = lake.write_bronze(doc)
+    assert path.relative_to(lake.bronze / doc.source).as_posix().startswith("2026/10/20261031T230102123456Z-")
+    entry, = lake.bronze_manifest(doc.source)
+    assert entry["fetched_at"] == "2026-10-31T23:01:02.123456+00:00"
+    assert lake.read_bronze(entry) == doc
+    with pytest.raises(ValueError, match="capture"):
+        lake.write_bronze(fi_doc([fi_row()], fetched_at=T1.replace(tzinfo=None)))
+    assert list(lake.bronze_manifest(doc.source)) == [entry]

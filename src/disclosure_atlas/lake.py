@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
@@ -277,9 +278,12 @@ class Lake:
     # Bronze ---------------------------------------------------------------------------------------------------
 
     def write_bronze(self, doc: RawDocument) -> Path:
-        folder = self.bronze / doc.source / doc.fetched_at.strftime("%Y/%m")
+        if doc.fetched_at.utcoffset() is None:
+            raise ValueError("Bronze capture requires a timezone")
+        fetched_at = doc.fetched_at.astimezone(UTC)
+        folder = self.bronze / doc.source / fetched_at.strftime("%Y/%m")
         folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{doc.fetched_at:%Y%m%dT%H%M%S%fZ}-{doc.sha256[:12]}{doc.suffix}"
+        path = folder / f"{fetched_at:%Y%m%dT%H%M%S%fZ}-{doc.sha256[:12]}{doc.suffix}"
         path.write_bytes(doc.content)
         entry = {
             "path": str(path.relative_to(self.root)),
@@ -287,7 +291,7 @@ class Lake:
             "url": doc.url,
             "params": doc.params,
             "content_type": doc.content_type,
-            "fetched_at": doc.fetched_at.isoformat(),
+            "fetched_at": fetched_at.isoformat(),
             "sha256": doc.sha256,
             "bytes": len(doc.content),
             **({"meta": doc.meta} if doc.meta else {}),
@@ -327,13 +331,28 @@ class Lake:
         # literal so a directory alias cannot redefine that boundary.
         if not path.is_relative_to(self.bronze.resolve() / entry["source"]):
             raise ValueError("Invalid bronze path for source")
+        # A digest alone cannot distinguish repeated captures of unchanged data.
+        # Reject excess precision before fromisoformat can silently truncate it.
+        stamp = entry.get("fetched_at")
+        if not isinstance(stamp, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)", stamp
+        ):
+            raise ValueError("Invalid bronze capture timestamp")
+        try:
+            fetched_at = datetime.fromisoformat(stamp)
+        except ValueError as error:
+            raise ValueError("Invalid bronze capture timestamp") from error
+        folder = self.bronze / entry["source"] / fetched_at.strftime("%Y/%m")
+        if (self.root / relative.parent != folder or not relative.name.startswith(f"{fetched_at:%Y%m%dT%H%M%S%fZ}-")
+                or path != self.bronze.resolve() / Path(*relative.parts[1:])):
+            raise ValueError("Bronze capture timestamp disagrees with the stored path")
         doc = RawDocument(
             source=entry["source"],
             url=entry["url"],
             params=entry.get("params") or {},
             content=path.read_bytes(),
             content_type=entry.get("content_type"),
-            fetched_at=datetime.fromisoformat(entry["fetched_at"]),
+            fetched_at=fetched_at,
             suffix=relative.suffix,
             meta=entry.get("meta") or {},
         )
