@@ -306,6 +306,10 @@ class Lake:
                         entry = json.loads(line, object_pairs_hook=_manifest_fields)
                         if not isinstance(entry, dict) or entry.get("source") != source:
                             raise ValueError("Invalid source in bronze manifest")
+                        # Partition selection reads metadata before opening the document.
+                        for field in ("meta", "params"):
+                            if field in entry and not isinstance(entry[field], dict):
+                                raise ValueError(f"Invalid {field} in bronze manifest")
                         yield entry
 
     def read_bronze(self, entry: dict[str, Any]) -> RawDocument:

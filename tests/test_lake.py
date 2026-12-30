@@ -204,3 +204,22 @@ def test_bronze_manifest_rejects_ambiguous_replay_entries(tmp_path, damage):
     assert lake.read_bronze(next(entries)) == doc
     with pytest.raises(ValueError, match="bronze manifest"):
         next(entries)
+
+
+@pytest.mark.parametrize("field", ["meta", "params"])
+@pytest.mark.parametrize("invalid", [[], ["unexpected"], False, "text", None])
+def test_bronze_manifest_requires_objects_before_partition_selection(tmp_path, field, invalid):
+    import json
+
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()])
+    lake.write_bronze(doc)
+    entry, = lake.bronze_manifest(doc.source)
+    # Older captures can omit these fields entirely.
+    entry.pop(field, None)
+    path = lake.bronze / doc.source / "_manifest.jsonl"
+    path.write_text(json.dumps(entry) + "\n" + json.dumps({**entry, field: invalid}), encoding="utf-8")
+    entries = lake.bronze_manifest(doc.source)
+    assert lake.read_bronze(next(entries)) == doc
+    with pytest.raises(ValueError, match="bronze manifest"):
+        next(entries)
