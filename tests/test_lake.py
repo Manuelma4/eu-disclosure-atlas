@@ -240,3 +240,22 @@ def test_bronze_replay_keeps_identical_bytes_bound_to_the_source(tmp_path):
     for path in (str(other.relative_to(lake.root)), str(original), str(alias.relative_to(lake.root)), None):
         with pytest.raises(ValueError, match="bronze path"):
             lake.read_bronze({**entry, "path": path})
+
+
+def test_bronze_replay_rejects_an_aliased_source_directory(tmp_path):
+    from dataclasses import replace
+
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()])
+    lake.write_bronze(doc)
+    entry, = lake.bronze_manifest(doc.source)
+    # A peer source can have an identical timestamp, filename and digest.
+    peer = replace(doc, source="other")
+    lake.write_bronze(peer)
+    folder = lake.bronze / doc.source
+    folder.rename(tmp_path / "original")
+    folder.symlink_to(lake.bronze / peer.source, target_is_directory=True)
+    with pytest.raises(ValueError, match="bronze path"):
+        lake.read_bronze(entry)
+    peer_entry, = lake.bronze_manifest(peer.source)
+    assert lake.read_bronze(peer_entry) == peer

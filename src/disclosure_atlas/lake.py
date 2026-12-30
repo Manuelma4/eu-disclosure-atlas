@@ -323,7 +323,9 @@ class Lake:
         if relative.parts[:2] != ("bronze", entry["source"]) or ".." in relative.parts:
             raise ValueError("Invalid bronze path for source")
         path = (self.root / relative).resolve()
-        if not path.is_relative_to((self.bronze / entry["source"]).resolve()):
+        # Resolve the shared storage root, but keep the declared source
+        # literal so a directory alias cannot redefine that boundary.
+        if not path.is_relative_to(self.bronze.resolve() / entry["source"]):
             raise ValueError("Invalid bronze path for source")
         doc = RawDocument(
             source=entry["source"],
