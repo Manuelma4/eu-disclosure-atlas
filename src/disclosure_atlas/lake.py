@@ -377,6 +377,8 @@ class Lake:
         """Insert one document's records in a single DuckLake transaction; returns the committed snapshot id."""
         if not records:
             return None
+        if provenance and {"dataset", "source", "records"}.intersection(provenance):
+            raise ValueError("Silver provenance contains reserved commit fields")
         table = pa.Table.from_pylist([r.model_dump() for r in records], schema=arrow_schema(RECORD_TYPES[dataset]))
         return self._commit(dataset, source, table, {"records": len(records), **(provenance or {})})
 

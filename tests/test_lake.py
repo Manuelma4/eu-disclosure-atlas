@@ -99,6 +99,18 @@ def test_each_document_is_one_ducklake_snapshot_with_provenance(tmp_path, ctx):
     assert lake.current_snapshot() == snapshot
 
 
+@pytest.mark.parametrize("key, value", [("dataset", "another"), ("source", "other"), ("records", 99)])
+def test_provenance_cannot_override_silver_commit_facts(tmp_path, ctx, key, value):
+    lake = Lake(tmp_path)
+    connector = SwedenFIPDMR(http=object())
+    records = list(connector.parse(fi_doc([fi_row()]), ctx))
+    before = lake.current_snapshot()
+    with pytest.raises(ValueError, match="reserved"):
+        lake.write_silver(connector.dataset, connector.name, records, provenance={key: value})
+    assert lake.current_snapshot() == before
+    assert lake.write_silver(connector.dataset, connector.name, records, provenance={"partition": "day"}) == before + 1
+
+
 def test_time_travel_reads_an_earlier_snapshot(tmp_path, ctx):
     lake = Lake(tmp_path)
     load(lake, fi_doc([fi_row()], fetched_at=T1), ctx)
