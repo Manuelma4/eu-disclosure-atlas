@@ -357,7 +357,9 @@ class Lake:
             meta=entry.get("meta") or {},
         )
         size = entry.get("bytes")
-        if type(size) is not int or len(doc.content) != size or doc.sha256 != entry.get("sha256"):
+        digest = doc.sha256
+        if (type(size) is not int or len(doc.content) != size or digest != entry.get("sha256")
+                or relative.name.partition(".")[0] != f"{fetched_at:%Y%m%dT%H%M%S%fZ}-{digest[:12]}"):
             raise ValueError("Stored document does not match the bronze manifest")
         return doc
 

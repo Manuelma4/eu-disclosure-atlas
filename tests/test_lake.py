@@ -299,3 +299,16 @@ def test_bronze_writer_uses_utc_for_the_partition_and_timestamp(tmp_path):
     with pytest.raises(ValueError, match="capture"):
         lake.write_bronze(fi_doc([fi_row()], fetched_at=T1.replace(tzinfo=None)))
     assert list(lake.bronze_manifest(doc.source)) == [entry]
+
+
+def test_bronze_replay_requires_the_digest_in_the_capture_name(tmp_path):
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    original = lake.write_bronze(doc)
+    entry, = lake.bronze_manifest(doc.source)
+    # The bytes and manifest digest still agree after a mislabeled copy.
+    wrong = original.with_name(original.name.replace(doc.sha256[:12], "0123456789ab"))
+    wrong.write_bytes(original.read_bytes())
+    with pytest.raises(ValueError, match="bronze manifest"):
+        lake.read_bronze({**entry, "path": str(wrong.relative_to(tmp_path))})
+    assert lake.read_bronze(entry) == doc
