@@ -379,7 +379,11 @@ class Lake:
             return None
         if provenance and {"dataset", "source", "records"}.intersection(provenance):
             raise ValueError("Silver provenance contains reserved commit fields")
-        table = pa.Table.from_pylist([r.model_dump() for r in records], schema=arrow_schema(RECORD_TYPES[dataset]))
+        record_type = RECORD_TYPES[dataset]
+        # An explicit Arrow schema silently drops fields from the other dataset.
+        if any(not isinstance(record, record_type) for record in records):
+            raise ValueError("Silver record does not match the target dataset")
+        table = pa.Table.from_pylist([r.model_dump() for r in records], schema=arrow_schema(record_type))
         return self._commit(dataset, source, table, {"records": len(records), **(provenance or {})})
 
     def _commit(self, dataset: Dataset, source: str, table: pa.Table, extra: dict[str, Any]) -> int:

@@ -111,6 +111,20 @@ def test_provenance_cannot_override_silver_commit_facts(tmp_path, ctx, key, valu
     assert lake.write_silver(connector.dataset, connector.name, records, provenance={"partition": "day"}) == before + 1
 
 
+@pytest.mark.parametrize("mixed", [False, True])
+def test_silver_rejects_rows_from_another_dataset(tmp_path, ctx, mixed):
+    lake = Lake(tmp_path)
+    connector = SwedenFIPDMR(http=object())
+    trade, = connector.parse(fi_doc([fi_row()]), ctx)
+    short = NetShortPosition(record_id="s1", source="synthetic", jurisdiction="SE", position_date=T1.date(),
+                             holder_name="Fund", issuer_name="Issuer", position_pct=0.7, fetched_at=T1, parser="v1")
+    before = lake.current_snapshot()
+    with pytest.raises(ValueError, match="dataset"):
+        lake.write_silver(connector.dataset, "synthetic", [trade, short] if mixed else [short])
+    assert lake.current_snapshot() == before
+    assert lake.write_silver(Dataset.NET_SHORT_POSITIONS, "synthetic", [short]) == before + 1
+
+
 def test_time_travel_reads_an_earlier_snapshot(tmp_path, ctx):
     lake = Lake(tmp_path)
     load(lake, fi_doc([fi_row()], fetched_at=T1), ctx)
