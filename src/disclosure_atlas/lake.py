@@ -282,9 +282,9 @@ class Lake:
             raise ValueError("Bronze capture requires a timezone")
         fetched_at = doc.fetched_at.astimezone(UTC)
         folder = self.bronze / doc.source / fetched_at.strftime("%Y/%m")
-        folder.mkdir(parents=True, exist_ok=True)
+        if not isinstance(doc.params, dict) or not isinstance(doc.meta, dict):
+            raise ValueError("Invalid metadata in bronze manifest")
         path = folder / f"{fetched_at:%Y%m%dT%H%M%S%fZ}-{doc.sha256[:12]}{doc.suffix}"
-        path.write_bytes(doc.content)
         entry = {
             "path": str(path.relative_to(self.root)),
             "source": doc.source,
@@ -296,8 +296,14 @@ class Lake:
             "bytes": len(doc.content),
             **({"meta": doc.meta} if doc.meta else {}),
         }
+        # JSON stringifies numeric keys. Catch collisions before appending
+        # an entry that would interrupt replay of the entire source.
+        line = json.dumps(entry, default=str)
+        json.loads(line, object_pairs_hook=_manifest_fields)
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(doc.content)
         with (self.bronze / doc.source / "_manifest.jsonl").open("a", encoding="utf-8") as manifest:
-            manifest.write(json.dumps(entry, default=str) + "\n")
+            manifest.write(line + "\n")
         return path
 
     def bronze_manifest(self, source: str) -> Iterator[dict[str, Any]]:

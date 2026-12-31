@@ -312,3 +312,18 @@ def test_bronze_replay_requires_the_digest_in_the_capture_name(tmp_path):
     with pytest.raises(ValueError, match="bronze manifest"):
         lake.read_bronze({**entry, "path": str(wrong.relative_to(tmp_path))})
     assert lake.read_bronze(entry) == doc
+
+
+@pytest.mark.parametrize("field, value", [("params", []), ("meta", ["bad"]), ("meta", []),
+                                          ("params", {1: "first", "1": "second"})])
+def test_bronze_writer_rejects_unreadable_metadata_before_storing_bytes(tmp_path, field, value):
+    from dataclasses import replace
+
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    with pytest.raises(ValueError, match="bronze manifest"):
+        lake.write_bronze(replace(doc, **{field: value}))
+    assert not (lake.bronze / doc.source).exists()
+    lake.write_bronze(doc)
+    entry, = lake.bronze_manifest(doc.source)
+    assert lake.read_bronze(entry) == doc
