@@ -25,6 +25,7 @@ ATLAS_S3_ENDPOINT, ATLAS_S3_KEY_ID, ATLAS_S3_SECRET, ATLAS_S3_REGION   optional 
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import threading
@@ -56,6 +57,17 @@ _LATEST = """
     )
     WHERE _rn = 1 AND NOT is_superseded
 """
+
+
+def _parse_manifest_line(line: str) -> Any:
+    def finite(token: str) -> float:
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("Non-finite number in bronze manifest")
+        return value
+
+    # Cover both nonstandard constants and valid exponents that overflow a float.
+    return json.loads(line, object_pairs_hook=_manifest_fields, parse_float=finite, parse_constant=finite)
 
 
 def _manifest_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -299,7 +311,7 @@ class Lake:
         # JSON stringifies numeric keys. Catch collisions before appending
         # an entry that would interrupt replay of the entire source.
         line = json.dumps(entry, default=str)
-        json.loads(line, object_pairs_hook=_manifest_fields)
+        _parse_manifest_line(line)
         folder.mkdir(parents=True, exist_ok=True)
         path.write_bytes(doc.content)
         with (self.bronze / doc.source / "_manifest.jsonl").open("a", encoding="utf-8") as manifest:
@@ -313,7 +325,7 @@ class Lake:
             with path.open(encoding="utf-8") as manifest:
                 for line in manifest:
                     if line.strip():
-                        entry = json.loads(line, object_pairs_hook=_manifest_fields)
+                        entry = _parse_manifest_line(line)
                         if not isinstance(entry, dict) or entry.get("source") != source:
                             raise ValueError("Invalid source in bronze manifest")
                         # Partition selection reads metadata before opening the document.

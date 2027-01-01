@@ -353,3 +353,24 @@ def test_bronze_writer_rejects_unreadable_metadata_before_storing_bytes(tmp_path
     lake.write_bronze(doc)
     entry, = lake.bronze_manifest(doc.source)
     assert lake.read_bronze(entry) == doc
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity", "1e999"])
+def test_bronze_manifest_requires_finite_numbers_before_capture_and_on_replay(tmp_path, token):
+    from dataclasses import replace
+
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    folder = lake.bronze / doc.source
+    with pytest.raises(ValueError, match="bronze manifest"):
+        lake.write_bronze(replace(doc, params={"bounds": [float(token)]}))
+    assert not folder.exists()
+
+    valid = replace(doc, meta={"limits": [1.25, "NaN"]})
+    lake.write_bronze(valid)
+    entry, = lake.bronze_manifest(doc.source)
+    assert lake.read_bronze(entry) == valid
+    manifest = folder / "_manifest.jsonl"
+    manifest.write_text(manifest.read_text().replace("1.25", token))
+    with pytest.raises(ValueError, match="bronze manifest"):
+        list(lake.bronze_manifest(doc.source))
