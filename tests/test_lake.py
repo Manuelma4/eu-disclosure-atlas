@@ -374,3 +374,25 @@ def test_bronze_manifest_requires_finite_numbers_before_capture_and_on_replay(tm
     manifest.write_text(manifest.read_text().replace("1.25", token))
     with pytest.raises(ValueError, match="bronze manifest"):
         list(lake.bronze_manifest(doc.source))
+
+
+def test_bronze_rejects_non_replayable_suffixes(tmp_path):
+    from dataclasses import replace
+
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    for invalid in ("csv", ".csv/part", ".csv\\part", None):
+        with pytest.raises(ValueError, match="bronze suffix"):
+            lake.write_bronze(replace(doc, suffix=invalid))
+    assert not (lake.bronze / doc.source).exists()
+
+
+def test_bronze_replays_the_complete_capture_suffix(tmp_path):
+    from dataclasses import replace
+
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    captures = [replace(doc, suffix=suffix) for suffix in ("", ".csv", ".csv.gz")]
+    for capture in captures:
+        lake.write_bronze(capture)
+    assert [lake.read_bronze(entry) for entry in lake.bronze_manifest(doc.source)] == captures

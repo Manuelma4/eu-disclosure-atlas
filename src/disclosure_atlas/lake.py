@@ -296,6 +296,8 @@ class Lake:
         folder = self.bronze / doc.source / fetched_at.strftime("%Y/%m")
         if not isinstance(doc.params, dict) or not isinstance(doc.meta, dict):
             raise ValueError("Invalid metadata in bronze manifest")
+        if not isinstance(doc.suffix, str) or (doc.suffix and not re.fullmatch(r"\.[^/\\\x00]*", doc.suffix)):
+            raise ValueError("Invalid bronze suffix")
         path = folder / f"{fetched_at:%Y%m%dT%H%M%S%fZ}-{doc.sha256[:12]}{doc.suffix}"
         entry = {
             "path": str(path.relative_to(self.root)),
@@ -364,6 +366,7 @@ class Lake:
         if (self.root / relative.parent != folder or not relative.name.startswith(f"{fetched_at:%Y%m%dT%H%M%S%fZ}-")
                 or path != self.bronze.resolve() / Path(*relative.parts[1:])):
             raise ValueError("Bronze capture timestamp disagrees with the stored path")
+        stem, dot, extension = relative.name.partition(".")
         doc = RawDocument(
             source=entry["source"],
             url=entry["url"],
@@ -371,13 +374,13 @@ class Lake:
             content=path.read_bytes(),
             content_type=entry.get("content_type"),
             fetched_at=fetched_at,
-            suffix=relative.suffix,
+            suffix=dot + extension,
             meta=entry.get("meta") or {},
         )
         size = entry.get("bytes")
         digest = doc.sha256
         if (type(size) is not int or len(doc.content) != size or digest != entry.get("sha256")
-                or relative.name.partition(".")[0] != f"{fetched_at:%Y%m%dT%H%M%S%fZ}-{digest[:12]}"):
+                or stem != f"{fetched_at:%Y%m%dT%H%M%S%fZ}-{digest[:12]}"):
             raise ValueError("Stored document does not match the bronze manifest")
         return doc
 
