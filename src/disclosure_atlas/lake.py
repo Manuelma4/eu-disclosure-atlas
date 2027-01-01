@@ -398,6 +398,10 @@ class Lake:
         # An explicit Arrow schema silently drops fields from the other dataset.
         if any(not isinstance(record, record_type) for record in records):
             raise ValueError("Silver record does not match the target dataset")
+        # parsed_documents uses the commit source to skip a Bronze capture on replay.
+        # Evaluation batches without a document digest may combine several sources.
+        if provenance and provenance.get("sha256") and any(record.source != source for record in records):
+            raise ValueError("Silver record source disagrees with document provenance")
         table = pa.Table.from_pylist([r.model_dump() for r in records], schema=arrow_schema(record_type))
         return self._commit(dataset, source, table, {"records": len(records), **(provenance or {})})
 

@@ -396,3 +396,21 @@ def test_bronze_replays_the_complete_capture_suffix(tmp_path):
     for capture in captures:
         lake.write_bronze(capture)
     assert [lake.read_bronze(entry) for entry in lake.bronze_manifest(doc.source)] == captures
+
+
+def test_silver_document_cannot_mark_another_sources_rows_as_parsed(tmp_path, ctx):
+    lake = Lake(tmp_path)
+    connector = SwedenFIPDMR(http=object())
+    doc = fi_doc([fi_row()])
+    trade, = connector.parse(doc, ctx)
+    other = trade.model_copy(update={"source": "other", "record_id": "other-id"})
+    provenance = {"sha256": doc.sha256, "parser": connector.parser_id}
+    before = lake.current_snapshot()
+    with pytest.raises(ValueError, match="source"):
+        lake.write_silver(connector.dataset, connector.name, [trade, other], provenance=provenance)
+    assert lake.current_snapshot() == before
+    assert lake.parsed_documents(connector.name) == set()
+    # Synthetic evaluation combines sources without claiming a Bronze document.
+    assert lake.write_silver(connector.dataset, "synthetic", [trade, other]) == before + 1
+    assert lake.write_silver(connector.dataset, connector.name, [trade], provenance=provenance) == before + 2
+    assert lake.parsed_documents(connector.name) == {(doc.sha256, connector.parser_id)}
