@@ -79,6 +79,15 @@ def _manifest_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return fields
 
 
+def _replay_key(info: dict[str, Any]) -> tuple[str, str]:
+    digest = info["sha256"]
+    parser = info.get("parser", "")
+    if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not isinstance(parser, str) or ("parser" in info and not parser.strip())):
+        raise ValueError("Invalid Silver document replay key")
+    return digest, parser
+
+
 def _quote(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
@@ -409,8 +418,10 @@ class Lake:
             raise ValueError("Silver record does not match the target dataset")
         # parsed_documents uses the commit source to skip a Bronze capture on replay.
         # Evaluation batches without a document digest may combine several sources.
-        if provenance and provenance.get("sha256") and any(record.source != source for record in records):
-            raise ValueError("Silver record source disagrees with document provenance")
+        if provenance and "sha256" in provenance:
+            _replay_key(provenance)
+            if any(record.source != source for record in records):
+                raise ValueError("Silver record source disagrees with document provenance")
         table = pa.Table.from_pylist([r.model_dump() for r in records], schema=arrow_schema(record_type))
         return self._commit(dataset, source, table, {"records": len(records), **(provenance or {})})
 
@@ -563,7 +574,7 @@ class Lake:
     def parsed_documents(self, source: str) -> set[tuple[str, str]]:
         """(sha256, parser) of the bronze documents already committed to silver for one source (from commit info)."""
         return {
-            (s["extra"]["sha256"], s["extra"].get("parser", ""))
+            _replay_key(s["extra"])
             for s in self.snapshots()
-            if s["extra"].get("source") == source and s["extra"].get("sha256")
+            if s["extra"].get("source") == source and "sha256" in s["extra"]
         }

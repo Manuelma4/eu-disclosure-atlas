@@ -432,3 +432,30 @@ def test_bronze_source_identifies_a_single_directory(tmp_path, source):
     with pytest.raises(ValueError, match="bronze source"):
         lake.read_bronze({**entry, "source": source})
     assert lake.read_bronze(entry) == doc
+
+
+def test_silver_validates_replay_keys_before_commit(tmp_path, ctx):
+    lake = Lake(tmp_path)
+    connector = SwedenFIPDMR(http=object())
+    doc = fi_doc([fi_row()])
+    trade, = connector.parse(doc, ctx)
+    before = lake.current_snapshot()
+    for change in ({"parser": ["v1"]}, {"parser": None}, {"parser": " "},
+                   {"sha256": []}, {"sha256": "x" * 64}, {"sha256": doc.sha256[:-1]}):
+        provenance = {"sha256": doc.sha256, "parser": connector.parser_id, **change}
+        with pytest.raises(ValueError, match="replay key"):
+            lake.write_silver(connector.dataset, connector.name, [trade], provenance=provenance)
+        assert lake.current_snapshot() == before
+        assert lake.parsed_documents(connector.name) == set()
+    # Older captures can omit the parser and use the empty fallback.
+    lake.write_silver(connector.dataset, connector.name, [trade], provenance={"sha256": doc.sha256})
+    assert lake.parsed_documents(connector.name) == {(doc.sha256, "")}
+
+
+def test_invalid_historical_replay_key_stops_only_its_source(tmp_path, monkeypatch):
+    lake = Lake(tmp_path)
+    bad = {"source": "other", "sha256": "a" * 64, "parser": ["v1"]}
+    monkeypatch.setattr(lake, "snapshots", lambda: [{"extra": bad}])
+    assert lake.parsed_documents("se_fi_pdmr") == set()
+    with pytest.raises(ValueError, match="replay key"):
+        lake.parsed_documents("other")
