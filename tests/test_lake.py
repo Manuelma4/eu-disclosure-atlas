@@ -414,3 +414,21 @@ def test_silver_document_cannot_mark_another_sources_rows_as_parsed(tmp_path, ct
     assert lake.write_silver(connector.dataset, "synthetic", [trade, other]) == before + 1
     assert lake.write_silver(connector.dataset, connector.name, [trade], provenance=provenance) == before + 2
     assert lake.parsed_documents(connector.name) == {(doc.sha256, connector.parser_id)}
+
+
+@pytest.mark.parametrize("source", ["", "  ", ".", "se/fi", "se\\fi", "se_fi_pdmr/"])
+def test_bronze_source_identifies_a_single_directory(tmp_path, source):
+    from dataclasses import replace
+
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    with pytest.raises(ValueError, match="bronze source"):
+        lake.write_bronze(replace(doc, source=source))
+    assert not lake.bronze.exists()
+    with pytest.raises(ValueError, match="bronze source"):
+        list(lake.bronze_manifest(source))
+    lake.write_bronze(doc)
+    entry, = lake.bronze_manifest(doc.source)
+    with pytest.raises(ValueError, match="bronze source"):
+        lake.read_bronze({**entry, "source": source})
+    assert lake.read_bronze(entry) == doc

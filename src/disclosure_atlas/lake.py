@@ -289,11 +289,19 @@ class Lake:
 
     # Bronze ---------------------------------------------------------------------------------------------------
 
+    def _bronze_source(self, source: object) -> Path:
+        # Capture and replay must agree on exactly one directory per source.
+        if (not isinstance(source, str) or not source.strip() or source in {".", ".."}
+                or re.search(r"[/\\\x00]", source)):
+            raise ValueError("Invalid bronze source name")
+        return self.bronze / source
+
     def write_bronze(self, doc: RawDocument) -> Path:
         if doc.fetched_at.utcoffset() is None:
             raise ValueError("Bronze capture requires a timezone")
         fetched_at = doc.fetched_at.astimezone(UTC)
-        folder = self.bronze / doc.source / fetched_at.strftime("%Y/%m")
+        directory = self._bronze_source(doc.source)
+        folder = directory / fetched_at.strftime("%Y/%m")
         if not isinstance(doc.params, dict) or not isinstance(doc.meta, dict):
             raise ValueError("Invalid metadata in bronze manifest")
         if not isinstance(doc.suffix, str) or (doc.suffix and not re.fullmatch(r"\.[^/\\\x00]*", doc.suffix)):
@@ -316,13 +324,13 @@ class Lake:
         _parse_manifest_line(line)
         folder.mkdir(parents=True, exist_ok=True)
         path.write_bytes(doc.content)
-        with (self.bronze / doc.source / "_manifest.jsonl").open("a", encoding="utf-8") as manifest:
+        with (directory / "_manifest.jsonl").open("a", encoding="utf-8") as manifest:
             manifest.write(line + "\n")
         return path
 
     def bronze_manifest(self, source: str) -> Iterator[dict[str, Any]]:
         """Every manifest entry of one source, oldest first."""
-        path = self.bronze / source / "_manifest.jsonl"
+        path = self._bronze_source(source) / "_manifest.jsonl"
         if path.exists():
             with path.open(encoding="utf-8") as manifest:
                 for line in manifest:
@@ -340,6 +348,7 @@ class Lake:
         """Rebuild the raw document described by a manifest entry, so silver can be re-parsed without refetching."""
         # Identical responses can have the same digest across sources. Keep
         # replay tied to the source directory recorded by write_bronze.
+        directory = self._bronze_source(entry.get("source"))
         name = entry.get("path")
         if not isinstance(name, str):
             raise ValueError("Invalid bronze path for source")
@@ -362,7 +371,7 @@ class Lake:
             fetched_at = datetime.fromisoformat(stamp)
         except ValueError as error:
             raise ValueError("Invalid bronze capture timestamp") from error
-        folder = self.bronze / entry["source"] / fetched_at.strftime("%Y/%m")
+        folder = directory / fetched_at.strftime("%Y/%m")
         if (self.root / relative.parent != folder or not relative.name.startswith(f"{fetched_at:%Y%m%dT%H%M%S%fZ}-")
                 or path != self.bronze.resolve() / Path(*relative.parts[1:])):
             raise ValueError("Bronze capture timestamp disagrees with the stored path")
