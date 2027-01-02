@@ -503,3 +503,29 @@ def test_bronze_capture_rejects_redirected_writes(tmp_path, alias):
         lake.write_bronze(doc)
     assert manifest.read_bytes() == before
     assert original.read_bytes() == (b"unrelated" if alias == "capture" else doc.content)
+
+
+@pytest.mark.parametrize("target", ["manifest_dir", "linked_manifest", "linked_capture"])
+def test_bronze_checks_destination_types_before_capture(tmp_path, target):
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    capture = lake.write_bronze(doc)
+    manifest = lake.bronze / doc.source / "_manifest.jsonl"
+    capture.unlink()
+    manifest.unlink()
+    other = tmp_path / "other"
+    other.write_bytes(b"keep")
+    if target == "manifest_dir":
+        manifest.mkdir()
+    else:
+        (capture if target == "linked_capture" else manifest).hardlink_to(other)
+    with pytest.raises(ValueError, match="bronze path"):
+        lake.write_bronze(doc)
+    assert other.read_bytes() == b"keep"
+    assert capture.exists() == (target == "linked_capture")
+    if target == "manifest_dir":
+        manifest.rmdir()
+    else:
+        (capture if target == "linked_capture" else manifest).unlink()
+    assert lake.write_bronze(doc) == lake.write_bronze(doc) == capture
+    assert len(list(lake.bronze_manifest(doc.source))) == 2

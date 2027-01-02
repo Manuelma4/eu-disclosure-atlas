@@ -28,6 +28,7 @@ import json
 import math
 import os
 import re
+import stat
 import threading
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
@@ -345,6 +346,12 @@ class Lake:
         bronze = self.bronze.resolve()
         for target in (path, manifest_path):
             if target.resolve() != bronze / target.relative_to(self.bronze):
+                raise ValueError("Invalid bronze path for capture")
+            try:
+                info = target.stat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("Invalid bronze path for capture")
         folder.mkdir(parents=True, exist_ok=True)
         path.write_bytes(doc.content)
