@@ -353,6 +353,13 @@ class Lake:
                 continue
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("Invalid bronze path for capture")
+            # A complete JSONL record can end at EOF. Separate it from the
+            # next capture without rewriting or scanning the old manifest.
+            if target == manifest_path and info.st_size:
+                with target.open("rb") as previous:
+                    previous.seek(-1, os.SEEK_END)
+                    if previous.read(1) != b"\n":
+                        line = "\n" + line
         folder.mkdir(parents=True, exist_ok=True)
         path.write_bytes(doc.content)
         with manifest_path.open("a", encoding="utf-8") as manifest:

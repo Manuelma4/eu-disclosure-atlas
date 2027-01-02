@@ -542,3 +542,17 @@ def test_direct_bronze_read_requires_replayable_nested_metadata(tmp_path, field,
         lake.read_bronze({**entry, field: {"bounds": [value]}})
     valid = {"bounds": [1.25, None, "NaN"]}
     assert getattr(lake.read_bronze({**entry, field: valid}), field) == valid
+
+
+@pytest.mark.parametrize("ending", [b"", b"  ", b"\r\n", b"\n"])
+def test_bronze_append_preserves_a_complete_last_record(tmp_path, ending):
+    lake = Lake(tmp_path)
+    first, second = (fi_doc([fi_row()], fetched_at=stamp) for stamp in (T1, T2))
+    lake.write_bronze(first)
+    manifest = lake.bronze / first.source / "_manifest.jsonl"
+    original = manifest.read_bytes().rstrip(b"\n") + ending
+    manifest.write_bytes(original)
+    lake.write_bronze(second)
+    assert manifest.read_bytes().startswith(original)
+    assert len(manifest.read_bytes().splitlines()) == 2
+    assert [lake.read_bronze(row) for row in lake.bronze_manifest(first.source)] == [first, second]
