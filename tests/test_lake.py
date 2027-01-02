@@ -483,3 +483,23 @@ def test_bronze_request_metadata_types_apply_to_direct_replay(tmp_path, field, b
     with pytest.raises(ValueError, match="bronze manifest"):
         list(lake.bronze_manifest(doc.source))
     assert lake.read_bronze(entry) == doc
+
+
+@pytest.mark.parametrize("alias", ["source", "month", "capture", "manifest"])
+def test_bronze_capture_rejects_redirected_writes(tmp_path, alias):
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    original = lake.write_bronze(doc)
+    folder = lake.bronze / doc.source
+    manifest = folder / "_manifest.jsonl"
+    target = {"source": folder, "month": original.parent, "capture": original, "manifest": manifest}[alias]
+    saved = tmp_path / "saved"
+    target.rename(saved)
+    target.symlink_to(saved, target_is_directory=saved.is_dir())
+    before = manifest.read_bytes()
+    if alias == "capture":
+        saved.write_bytes(b"unrelated")
+    with pytest.raises(ValueError, match="bronze path"):
+        lake.write_bronze(doc)
+    assert manifest.read_bytes() == before
+    assert original.read_bytes() == (b"unrelated" if alias == "capture" else doc.content)

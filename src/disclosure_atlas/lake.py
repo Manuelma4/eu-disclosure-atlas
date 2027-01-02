@@ -339,9 +339,16 @@ class Lake:
         # an entry that would interrupt replay of the entire source.
         line = json.dumps(entry, default=str)
         _parse_manifest_line(line)
+        # Check both destinations before writing either one. Replay accepts
+        # a relocated Bronze root, but each source must retain its own files.
+        manifest_path = directory / "_manifest.jsonl"
+        bronze = self.bronze.resolve()
+        for target in (path, manifest_path):
+            if target.resolve() != bronze / target.relative_to(self.bronze):
+                raise ValueError("Invalid bronze path for capture")
         folder.mkdir(parents=True, exist_ok=True)
         path.write_bytes(doc.content)
-        with (directory / "_manifest.jsonl").open("a", encoding="utf-8") as manifest:
+        with manifest_path.open("a", encoding="utf-8") as manifest:
             manifest.write(line + "\n")
         return path
 
