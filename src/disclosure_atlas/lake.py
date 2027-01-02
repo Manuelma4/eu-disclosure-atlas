@@ -79,6 +79,14 @@ def _manifest_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return fields
 
 
+def _validate_bronze_request(entry: dict[str, Any]) -> None:
+    if not isinstance(entry.get("url"), str) or not isinstance(entry.get("content_type"), (str, type(None))):
+        raise ValueError("Invalid request in bronze manifest")
+    for field in ("meta", "params"):
+        if field in entry and not isinstance(entry[field], dict):
+            raise ValueError(f"Invalid {field} in bronze manifest")
+
+
 def _replay_key(info: dict[str, Any]) -> tuple[str, str]:
     digest = info["sha256"]
     parser = info.get("parser", "")
@@ -311,8 +319,8 @@ class Lake:
         fetched_at = doc.fetched_at.astimezone(UTC)
         directory = self._bronze_source(doc.source)
         folder = directory / fetched_at.strftime("%Y/%m")
-        if not isinstance(doc.params, dict) or not isinstance(doc.meta, dict):
-            raise ValueError("Invalid metadata in bronze manifest")
+        _validate_bronze_request({"url": doc.url, "content_type": doc.content_type,
+                                  "params": doc.params, "meta": doc.meta})
         if not isinstance(doc.suffix, str) or (doc.suffix and not re.fullmatch(r"\.[^/\\\x00]*", doc.suffix)):
             raise ValueError("Invalid bronze suffix")
         path = folder / f"{fetched_at:%Y%m%dT%H%M%S%fZ}-{doc.sha256[:12]}{doc.suffix}"
@@ -348,9 +356,7 @@ class Lake:
                         if not isinstance(entry, dict) or entry.get("source") != source:
                             raise ValueError("Invalid source in bronze manifest")
                         # Partition selection reads metadata before opening the document.
-                        for field in ("meta", "params"):
-                            if field in entry and not isinstance(entry[field], dict):
-                                raise ValueError(f"Invalid {field} in bronze manifest")
+                        _validate_bronze_request(entry)
                         yield entry
 
     def read_bronze(self, entry: dict[str, Any]) -> RawDocument:
@@ -358,6 +364,7 @@ class Lake:
         # Identical responses can have the same digest across sources. Keep
         # replay tied to the source directory recorded by write_bronze.
         directory = self._bronze_source(entry.get("source"))
+        _validate_bronze_request(entry)
         name = entry.get("path")
         if not isinstance(name, str):
             raise ValueError("Invalid bronze path for source")

@@ -459,3 +459,27 @@ def test_invalid_historical_replay_key_stops_only_its_source(tmp_path, monkeypat
     assert lake.parsed_documents("se_fi_pdmr") == set()
     with pytest.raises(ValueError, match="replay key"):
         lake.parsed_documents("other")
+
+
+@pytest.mark.parametrize(("field", "bad"), [
+    ("url", None), ("url", ["origin"]), ("content_type", 7), ("params", []), ("meta", False),
+])
+def test_bronze_request_metadata_types_apply_to_direct_replay(tmp_path, field, bad):
+    import json
+    from dataclasses import replace
+
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()])
+    with pytest.raises(ValueError, match="bronze manifest"):
+        lake.write_bronze(replace(doc, **{field: bad}))
+    assert not (lake.bronze / doc.source).exists()
+    lake.write_bronze(doc)
+    entry, = lake.bronze_manifest(doc.source)
+    broken = {**entry, field: bad}
+    with pytest.raises(ValueError, match="bronze manifest"):
+        lake.read_bronze(broken)
+    path = lake.bronze / doc.source / "_manifest.jsonl"
+    path.write_text(json.dumps(broken) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="bronze manifest"):
+        list(lake.bronze_manifest(doc.source))
+    assert lake.read_bronze(entry) == doc
