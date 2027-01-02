@@ -379,6 +379,13 @@ class Lake:
         # replay tied to the source directory recorded by write_bronze.
         directory = self._bronze_source(entry.get("source"))
         _validate_bronze_request(entry)
+        # Direct callers can bypass the JSONL decoder. Check just the
+        # request objects for non-finite numbers and colliding JSON keys.
+        if entry.get("params") or entry.get("meta"):
+            try:
+                _parse_manifest_line(json.dumps([entry.get("params"), entry.get("meta")]))
+            except (TypeError, ValueError, RecursionError) as error:
+                raise ValueError("Invalid request in bronze manifest") from error
         name = entry.get("path")
         if not isinstance(name, str):
             raise ValueError("Invalid bronze path for source")

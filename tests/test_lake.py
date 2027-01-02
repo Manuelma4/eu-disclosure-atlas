@@ -529,3 +529,16 @@ def test_bronze_checks_destination_types_before_capture(tmp_path, target):
         (capture if target == "linked_capture" else manifest).unlink()
     assert lake.write_bronze(doc) == lake.write_bronze(doc) == capture
     assert len(list(lake.bronze_manifest(doc.source))) == 2
+
+
+@pytest.mark.parametrize("field", ["meta", "params"])
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan"), {1: "first", "1": "second"}])
+def test_direct_bronze_read_requires_replayable_nested_metadata(tmp_path, field, value):
+    lake = Lake(tmp_path)
+    doc = fi_doc([fi_row()], fetched_at=T1)
+    lake.write_bronze(doc)
+    entry, = lake.bronze_manifest(doc.source)
+    with pytest.raises(ValueError, match="bronze manifest"):
+        lake.read_bronze({**entry, field: {"bounds": [value]}})
+    valid = {"bounds": [1.25, None, "NaN"]}
+    assert getattr(lake.read_bronze({**entry, field: valid}), field) == valid
